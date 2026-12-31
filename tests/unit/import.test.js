@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeCtx } from './helpers.js';
 import { createEmptyState } from '../../app/js/core/model.js';
-import { addCard, addDebtor, addRule, addPurchase, addRecurring } from '../../app/js/core/planning.js';
+import { addCard, addDebtor, addRule, addPurchase, addRecurring, addEntry } from '../../app/js/core/planning.js';
 import { previewImport, importCsv, parseCsv } from '../../app/js/core/import.js';
 import { collectForecast, computeMonth, receivableSummaries } from '../../app/js/core/selectors.js';
 
@@ -441,4 +441,29 @@ test('mais de uma importação no mesmo mês não repete movimentações idênti
   assert.equal(c2.rows[0].status, 'duplicate');
   assert.match(c2.rows[0].reason, /mesma movimentação/i);
   assert.equal(c2.rows[0].categoryId, c1.nextState.entries[0].categoryId);
+});
+
+test('override de categoria em parcela importada propaga para a compra e parcelas existentes', () => {
+  let { s, ctx, cardId } = baseState();
+  s = addPurchase(s, {
+    description: 'Loja Parcelada', totalCents: 30000, installmentCount: 3,
+    firstInvoiceMonth: '2026-08', cardId, categoryId: 'cat-casa',
+  }, ctx);
+  const purchaseId = s.purchases[0].id;
+  s = addEntry(s, {
+    date: '2026-08-10', description: 'Loja Parcelada (1/3)', amountCents: 10000, method: 'card',
+    cardId, invoiceMonth: '2026-08', categoryId: 'cat-casa', purchaseId, installmentNumber: 1,
+  }, ctx);
+  const csv = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-15,Loja Parcelada 02/03,-10000,2,3\n';
+  const preview = previewImport(s, {
+    kind: 'card', text: csv, month: '2026-09', cardId,
+    overrides: { 2: { categoryId: 'cat-lazer' } },
+  }, ctx);
+  assert.equal(preview.ok, true, preview.errors.join('; '));
+  const next = preview.nextState;
+  assert.equal(next.purchases.find((p) => p.id === purchaseId).categoryId, 'cat-lazer');
+  assert.equal(next.entries.find((e) => e.installmentNumber === 1).categoryId, 'cat-lazer');
+  assert.equal(next.entries.find((e) => e.installmentNumber === 2).categoryId, 'cat-lazer');
+  const october = collectForecast(next, '2026-10').find((item) => item.kind === 'installment');
+  assert.equal(october.categoryId, 'cat-lazer');
 });

@@ -663,6 +663,50 @@ test('categorias têm cor: padrão, nova automática, edição e documento antig
   assert.deepEqual(checked.state.categories.map((c) => c.id), legacy.categories.map((c) => c.id));
 });
 
+test('editar categoria de uma parcela propaga para a compra e todas as parcelas lançadas', () => {
+  let { s, ctx, cardId } = withCardAndDebtor();
+  s = addPurchase(s, {
+    description: 'Parcelado Teste', totalCents: 30000, installmentCount: 3,
+    firstInvoiceMonth: '2026-08', cardId, categoryId: 'cat-casa',
+  }, ctx);
+  const purchaseId = s.purchases[0].id;
+  s = addEntry(s, {
+    date: '2026-08-10', description: 'Parcelado Teste (1/3)', amountCents: 10000, method: 'card',
+    cardId, invoiceMonth: '2026-08', categoryId: 'cat-casa', purchaseId, installmentNumber: 1,
+  }, ctx);
+  s = addEntry(s, {
+    date: '2026-09-10', description: 'Parcelado Teste (2/3)', amountCents: 10000, method: 'card',
+    cardId, invoiceMonth: '2026-09', categoryId: 'cat-casa', purchaseId, installmentNumber: 2,
+  }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-11', description: 'Avulso', amountCents: 1000, method: 'pix', categoryId: 'cat-casa',
+  }, ctx);
+  const first = s.entries.find((e) => e.installmentNumber === 1);
+  const second = s.entries.find((e) => e.installmentNumber === 2);
+  const avulso = s.entries.find((e) => e.description === 'Avulso');
+
+  s = updateEntry(s, {
+    id: first.id, date: first.date, description: first.description, amountCents: first.amountCents,
+    method: 'card', cardId, invoiceMonth: '2026-08', categoryId: 'cat-lazer',
+    purchaseId, installmentNumber: 1,
+  }, ctx);
+  assert.equal(s.purchases.find((p) => p.id === purchaseId).categoryId, 'cat-lazer');
+  assert.equal(s.entries.find((e) => e.id === first.id).categoryId, 'cat-lazer');
+  assert.equal(s.entries.find((e) => e.id === second.id).categoryId, 'cat-lazer');
+  assert.equal(s.entries.find((e) => e.id === avulso.id).categoryId, 'cat-casa');
+  const october = collectForecast(s, '2026-10').find((item) => item.kind === 'installment');
+  assert.equal(october.categoryId, 'cat-lazer');
+
+  // Editar um lançamento avulso não altera a compra parcelada.
+  s = updateEntry(s, {
+    id: avulso.id, date: '2026-08-11', description: 'Avulso', amountCents: 1000,
+    method: 'pix', categoryId: 'cat-outros',
+  }, ctx);
+  assert.equal(s.purchases.find((p) => p.id === purchaseId).categoryId, 'cat-lazer');
+  assert.equal(s.entries.find((e) => e.id === second.id).categoryId, 'cat-lazer');
+  assert.equal(s.entries.find((e) => e.id === avulso.id).categoryId, 'cat-outros');
+});
+
 test('regras: padrão mais longo vence e empate fica com a regra mais antiga', () => {
   let { s, ctx } = withCardAndDebtor();
   s = addRule(s, { pattern: 'mercado', categoryId: 'cat-mercado' }, ctx);

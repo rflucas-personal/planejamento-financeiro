@@ -627,6 +627,12 @@ export function previewImport(state, params, rawCtx) {
         if (matched) {
           purchaseId = matched.id;
           installmentNumber = row.installmentNumber;
+          if (matched.categoryId !== row.categoryId) {
+            matched.categoryId = row.categoryId;
+            for (const sibling of next.entries) {
+              if (sibling.purchaseId === matched.id) sibling.categoryId = row.categoryId;
+            }
+          }
           row.action = `Vincula à compra "${matched.description}" (${row.installmentNumber}/${row.installmentTotal})`;
         } else {
           const matchKey = normalizeDescriptionForMatch(row.description);

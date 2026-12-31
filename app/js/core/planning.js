@@ -649,6 +649,8 @@ export function updateEntry(state, params, rawCtx) {
   if (idx === -1) throw new Error('Lançamento não encontrado.');
   const next = clone(state);
   const entry = next.entries[idx];
+  const previousCategoryId = entry.categoryId;
+  const previousPurchaseId = entry.purchaseId || null;
   const normalized = validateEntryPayload(next, params, entry.id);
   const existingRec = next.receivables.find((r) => r.entryId === entry.id);
   if (existingRec?.settled) {
@@ -682,6 +684,18 @@ export function updateEntry(state, params, rawCtx) {
   if (normalized.recurringId) entry.recurringId = normalized.recurringId;
   else delete entry.recurringId;
   entry.updatedAt = ctx.now;
+  // Categoria de compra parcelada é única: alterar uma parcela propaga para a
+  // compra e para todas as parcelas já lançadas (as futuras leem a compra).
+  if (entry.purchaseId && entry.purchaseId === previousPurchaseId && entry.categoryId !== previousCategoryId) {
+    const purchase = next.purchases.find((p) => p.id === entry.purchaseId);
+    if (purchase) purchase.categoryId = entry.categoryId;
+    for (const sibling of next.entries) {
+      if (sibling.id !== entry.id && sibling.purchaseId === entry.purchaseId) {
+        sibling.categoryId = entry.categoryId;
+        sibling.updatedAt = ctx.now;
+      }
+    }
+  }
   applyEntryReserveUses(next, entry, params?.reserveUses, rawCtx);
   syncReceivable(next, entry, ctx);
   return touch(next, ctx);
