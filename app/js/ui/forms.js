@@ -4,7 +4,7 @@ import {
   PAYMENT_METHODS, METHOD_LABELS, ASSET_TYPES,
 } from '../core/model.js';
 import {
-  addIncome, removeIncome, setBudget, setContribution, addPurchase, addEntry,
+  addIncome, removeIncome, setBudget, setContribution, addPurchase, addEntry, updateEntry,
   addRecurring, updateRecurring, addCategory, updateCategory, addCard, addDebtor,
   addRule, settleReceivable,
 } from '../core/planning.js';
@@ -224,14 +224,24 @@ export function openContributionsPlanDialog(app) {
 export function openEntryDialog(app, preset = {}) {
   const st = app.state;
   const ui = app.ui;
-  const defaultMethod = preset.method || (st.cards.length > 0 ? 'card' : 'pix');
-  const defaultCardId = preset.cardId ?? (st.cards[0]?.id || '');
-  const defaultInvoiceMonth = preset.invoiceMonth ?? ui.month;
-  const defaultDate = preset.date || defaultDateForMonth(app, ui.month);
-  const defaultCategory = preset.categoryId || st.categories[0]?.id || '';
-  const defaultPurchaseId = preset.purchaseId || '';
-  const defaultRecurringId = preset.recurringId || '';
-  const defaultDebtorId = preset.debtorId || '';
+  const existing = preset.entryId ? st.entries.find((e) => e.id === preset.entryId) : null;
+  if (preset.entryId && !existing) {
+    app.toast('Lançamento não encontrado.', 'error');
+    return;
+  }
+  const defaultMethod = existing ? existing.method : (preset.method || (st.cards.length > 0 ? 'card' : 'pix'));
+  const defaultCardId = existing ? (existing.cardId || '') : (preset.cardId ?? (st.cards[0]?.id || ''));
+  const defaultInvoiceMonth = existing && existing.method === 'card'
+    ? existing.competenceMonth
+    : (preset.invoiceMonth ?? ui.month);
+  const defaultDate = existing ? existing.date : (preset.date || defaultDateForMonth(app, ui.month));
+  const defaultCategory = existing ? existing.categoryId : (preset.categoryId || st.categories[0]?.id || '');
+  const defaultPurchaseId = existing ? (existing.purchaseId || '') : (preset.purchaseId || '');
+  const defaultRecurringId = existing ? (existing.recurringId || '') : (preset.recurringId || '');
+  const defaultDebtorId = existing ? (existing.debtorId || '') : (preset.debtorId || '');
+  const defaultReserve = existing?.reserveUses?.[0] || null;
+  const defaultReserveGoalId = defaultReserve ? defaultReserve.goalId : (preset.reserveGoalId || '');
+  const defaultReserveAmountCents = defaultReserve ? defaultReserve.amountCents : (preset.reserveAmountCents || 0);
 
   const purchaseItems = st.purchases.filter((purchase) => {
     if (purchase.id === defaultPurchaseId) return true;
@@ -261,7 +271,7 @@ export function openEntryDialog(app, preset = {}) {
     + options(goalSummaries(st).map((g) => ({
       value: g.id,
       label: `${g.name} · ${formatBRL(g.balanceCents)} disponível`,
-    })), preset.reserveGoalId || '');
+    })), defaultReserveGoalId);
 
   const reserveBox = st.goals.length > 0
     ? `<div class="reserve-box" data-field="reserve">
@@ -269,17 +279,17 @@ export function openEntryDialog(app, preset = {}) {
         <p class="field-hint">O valor usado sai do saldo do objetivo e não consome o orçamento. O que faltar continua como gasto do salário.</p>
         <div class="form-grid">
           ${fieldSelect('entry-reserve-goal', 'Objetivo da reserva', reserveGoalOptions)}
-          ${fieldText('entry-reserve-amount', 'Valor usado da reserva', { value: preset.reserveAmountCents ? moneyValue(preset.reserveAmountCents) : '', placeholder: '0,00', attrs: 'inputmode="decimal"' })}
+          ${fieldText('entry-reserve-amount', 'Valor usado da reserva', { value: defaultReserveAmountCents ? moneyValue(defaultReserveAmountCents) : '', placeholder: '0,00', attrs: 'inputmode="decimal"' })}
         </div>
       </div>`
     : '';
 
   app.openDialog({
-    title: preset.dialogTitle || 'Novo lançamento',
-    submitLabel: preset.submitLabel || 'Adicionar lançamento',
+    title: existing ? 'Editar lançamento' : (preset.dialogTitle || 'Novo lançamento'),
+    submitLabel: existing ? 'Salvar alterações' : (preset.submitLabel || 'Adicionar lançamento'),
     body: `<div class="form-grid">
-        ${fieldText('entry-description', 'Descrição', { value: preset.description || '', required: true, autofocus: true, placeholder: 'Ex.: Mercado do mês' })}
-        ${fieldText('entry-amount', 'Valor', { value: preset.amountCents !== undefined ? moneyValue(preset.amountCents) : '', required: true, attrs: 'inputmode="decimal"', hint: 'Use sinal negativo para estorno ou crédito.' })}
+        ${fieldText('entry-description', 'Descrição', { value: existing ? existing.description : (preset.description || ''), required: true, autofocus: true, placeholder: 'Ex.: Mercado do mês' })}
+        ${fieldText('entry-amount', 'Valor', { value: (existing ? existing.amountCents : preset.amountCents) !== undefined ? moneyValue(existing ? existing.amountCents : preset.amountCents) : '', required: true, attrs: 'inputmode="decimal"', hint: 'Use sinal negativo para estorno ou crédito.' })}
         ${fieldText('entry-date', 'Data', { value: defaultDate, type: 'date', required: true })}
         ${fieldSelect('entry-method', 'Forma de pagamento', methodOptions, { required: true })}
         ${fieldSelect('entry-card', 'Cartão', cardOptions, { dataField: 'card', required: true, hint: st.cards.length === 0 ? 'Cadastre um cartão em Ajustes.' : '' })}
@@ -287,7 +297,7 @@ export function openEntryDialog(app, preset = {}) {
         ${fieldSelect('entry-category', 'Categoria', categoryOptions(st.categories, defaultCategory), { required: true })}
         ${fieldSelect('entry-purchase', 'Vincular a compra parcelada', purchaseOptions, { dataField: 'purchase', hint: 'O número da parcela é calculado pelo mês da fatura.' })}
         ${fieldSelect('entry-recurring', 'Vincular a recorrência', recurringOptions)}
-        ${fieldCheckbox('entry-reimbursable', 'Reembolsável (fora do orçamento)', { hint: 'Gera um valor a receber para o devedor; não entra no orçamento doméstico.', wrapperClass: 'span-2' })}
+        ${fieldCheckbox('entry-reimbursable', 'Reembolsável (fora do orçamento)', { checked: existing ? existing.reimbursable : false, hint: 'Gera um valor a receber para o devedor; não entra no orçamento doméstico.', wrapperClass: 'span-2' })}
         ${fieldSelect('entry-debtor', 'Devedor', debtorOptions, { dataField: 'debtor', required: true, wrapperClass: 'span-2', hint: st.debtors.length === 0 ? 'Cadastre um devedor em Ajustes.' : '' })}
       </div>
       ${reserveBox}`,
@@ -376,11 +386,14 @@ export function openEntryDialog(app, preset = {}) {
         }
       }
 
-      const next = addEntry(app.state, {
+      const payload = {
         date, description, amountCents, method, cardId, invoiceMonth, categoryId,
         purchaseId, installmentNumber, recurringId, reimbursable, debtorId, reserveUses,
-      }, app.ctx);
-      app.commit(next, 'Lançamento adicionado.');
+      };
+      const next = existing
+        ? updateEntry(app.state, { id: existing.id, ...payload }, app.ctx)
+        : addEntry(app.state, payload, app.ctx);
+      app.commit(next, existing ? 'Lançamento atualizado.' : 'Lançamento adicionado.');
     },
   });
 }

@@ -66,8 +66,17 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 - Um lançamento real positivo pode ser marcado como reembolsável com um devedor. Não pode ter retirada de reserva.
 - Lançamento reembolsável não entra no consumo de orçamento, no gasto doméstico, na sobra realizada nem na receita.
 - Cria um recebível em aberto pelo valor integral. A baixa é integral (`settled = true`); não há recebimento parcial.
-- Um recebível quitado não é receita. Excluir o lançamento ou alterar valor/devedor de um recebível quitado exige desfazer a baixa antes (o núcleo bloqueia exclusão; edição recalcula o recebível).
+- Um recebível quitado não é receita. Excluir o lançamento ou alterar valor, devedor ou a marcação de reembolsável de um recebível quitado é bloqueado; é preciso desfazer a baixa antes. Editar campos não financeiros (descrição, categoria, data) continua permitido e mantém o recebível quitado.
 - A fatura do mês mostra total, parte doméstica e parte reembolsável. O total da fatura inclui as duas partes.
+
+## Edição de lançamentos
+
+- Um lançamento real pode ser editado preservando `id`, `createdAt`, `source` e `batchId`; `updatedAt` muda. São editáveis data, descrição, valor, forma de pagamento, cartão/fatura (competência), categoria, vínculos com compra parcelada ou recorrência, marcação de reembolsável/devedor e uso de reserva.
+- A competência é recalculada pela forma de pagamento: cartão usa o mês da fatura; débito, PIX e dinheiro usam o mês da data. Trocar para forma sem cartão limpa `cardId` e o vínculo com parcela.
+- Vínculos com parcela ou recorrência são revalidados ignorando o próprio lançamento; não é permitido duplicar a mesma parcela ou a mesma recorrência no mesmo mês.
+- **Reembolsável em aberto:** o recebível existente é atualizado no lugar (valor e devedor). Desmarcar reembolsável remove o recebível em aberto; marcar cria um novo. Recebível quitado permite editar apenas campos não financeiros; alterar valor, devedor ou desmarcar reembolsável é bloqueado (é preciso desfazer a baixa antes).
+- **Reserva:** a edição desfaz as retiradas anteriores do lançamento (devolvendo saldo e posição ao ativo e removendo os eventos `withdrawal` de `reserve_spend`) e reaplica as novas retiradas com o mesmo limite do valor do lançamento e do saldo do objetivo. Reembolsável não pode usar reserva.
+- Um lançamento importado continua ocupando o mesmo `fingerprint` do lote; editar seus campos não torna o CSV original reimportável como novo.
 
 ## Importação
 

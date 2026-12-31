@@ -420,9 +420,7 @@ export function removePurchase(state, params, rawCtx) {
 
 // --------------------------------------------------------------- lançamentos
 
-export function addEntry(state, params, rawCtx) {
-  const ctx = checkCtx(rawCtx);
-  const next = clone(state);
+function validateEntryPayload(next, params, currentId) {
   const date = assertDate(params?.date, 'Data do lançamento');
   const description = requireText(params?.description, 'Descrição', 140);
   const amountCents = params?.amountCents;
@@ -449,7 +447,7 @@ export function addEntry(state, params, rawCtx) {
   if (params?.recurringId) {
     const recurring = next.recurring.find((r) => r.id === params.recurringId);
     if (!recurring) throw new Error('Recorrência não encontrada.');
-    if (next.entries.some((e) => e.recurringId === recurring.id && e.competenceMonth === competenceMonth)) {
+    if (next.entries.some((e) => e.id !== currentId && e.recurringId === recurring.id && e.competenceMonth === competenceMonth)) {
       throw new Error(`Já existe um lançamento vinculado a "${recurring.description}" em ${monthLabel(competenceMonth)}.`);
     }
     recurringId = recurring.id;
@@ -472,13 +470,13 @@ export function addEntry(state, params, rawCtx) {
     if (dueMonth !== competenceMonth) {
       throw new Error(`A parcela ${n}/${purchase.installmentCount} vence na fatura de ${monthLabel(dueMonth)}.`);
     }
-    if (next.entries.some((e) => e.purchaseId === purchase.id && e.installmentNumber === n)) {
+    if (next.entries.some((e) => e.id !== currentId && e.purchaseId === purchase.id && e.installmentNumber === n)) {
       throw new Error(`A parcela ${n}/${purchase.installmentCount} já está vinculada a outro lançamento.`);
     }
     purchaseId = purchase.id;
     installmentNumber = n;
     installmentTotal = purchase.installmentCount;
-  } else if (params?.installmentNumber !== undefined && params.installmentNumber !== null && params.installmentNumber !== '') {
+  } else if (params?.installmentNumber !== undefined && params?.installmentNumber !== null && params?.installmentNumber !== '') {
     throw new Error('Para vincular uma parcela, escolha a compra parcelada.');
   }
 
@@ -494,66 +492,180 @@ export function addEntry(state, params, rawCtx) {
     debtorId = params.debtorId;
   }
 
-  const entry = {
-    id: ctx.newId('entry'),
+  return {
     date,
-    competenceMonth,
     description,
     amountCents,
     method,
     cardId,
+    competenceMonth,
     categoryId: category.id,
-    source: params?.source === 'import' ? 'import' : 'manual',
+    recurringId,
+    purchaseId,
+    installmentNumber,
+    installmentTotal,
     reimbursable,
     debtorId,
+  };
+}
+
+function refundEntryReserveUses(next, entry, ctx) {
+  if (!Array.isArray(entry.reserveUses) || entry.reserveUses.length === 0) return;
+  const withdrawals = next.events.filter(
+    (e) => e.type === 'withdrawal' && e.reason === 'reserve_spend' && e.entryId === entry.id,
+  );
+  for (const ev of withdrawals) {
+    const asset = next.assets.find((a) => a.id === ev.assetId);
+    if (!asset) throw new Error('Ativo da reserva não encontrado para estorno.');
+    asset.balanceCents += ev.amountCents;
+    asset.updatedAt = ctx.now;
+    const pos = next.positions.find((p) => p.assetId === ev.assetId && p.goalId === ev.goalId);
+    if (pos) pos.amountCents += ev.amountCents;
+    else {
+      next.positions.push({
+        id: ctx.newId('pos'),
+        assetId: ev.assetId,
+        goalId: ev.goalId,
+        amountCents: ev.amountCents,
+      });
+    }
+  }
+  next.events = next.events.filter(
+    (e) => !(e.type === 'withdrawal' && e.reason === 'reserve_spend' && e.entryId === entry.id),
+  );
+}
+
+function applyEntryReserveUses(next, entry, reserveUses, rawCtx) {
+  // Uso de reserva: limitado ao valor do lançamento e ao saldo de cada objetivo.
+  // O que não for coberto pela reserva fica como gasto do salário.
+  if (entry.reimbursable || entry.amountCents <= 0 || !Array.isArray(reserveUses) || reserveUses.length === 0) {
+    entry.reserveUses = [];
+    return;
+  }
+  let remaining = entry.amountCents;
+  const usedByGoal = new Map();
+  for (const req of reserveUses) {
+    if (!req || typeof req.goalId !== 'string') throw new Error('Objetivo da reserva inválido.');
+    if (!next.goals.some((g) => g.id === req.goalId)) throw new Error('Objetivo da reserva não encontrado.');
+    const requested = req.amountCents;
+    assertInt(requested, 'Valor da reserva');
+    if (requested <= 0) throw new Error('O valor da reserva deve ser maior que zero.');
+    const availableForEntry = Math.min(requested, remaining);
+    if (availableForEntry <= 0) continue;
+    const drawn = drawFromGoal(next, req.goalId, availableForEntry, entry.date, rawCtx, {
+      reason: 'reserve_spend',
+      entryId: entry.id,
+    });
+    if (drawn > 0) {
+      remaining -= drawn;
+      usedByGoal.set(req.goalId, (usedByGoal.get(req.goalId) || 0) + drawn);
+    }
+  }
+  entry.reserveUses = [...usedByGoal.entries()].map(([goalId, value]) => ({ goalId, amountCents: value }));
+}
+
+function syncReceivable(next, entry, ctx) {
+  const existing = next.receivables.find((r) => r.entryId === entry.id) || null;
+  if (existing?.settled) {
+    const unchanged = entry.reimbursable && existing.debtorId === entry.debtorId && existing.amountCents === entry.amountCents;
+    if (!unchanged) {
+      throw new Error('Este reembolsável já foi recebido. Desfaça a baixa antes de alterar valor, devedor ou a marcação de reembolsável.');
+    }
+    return;
+  }
+  if (!entry.reimbursable) {
+    next.receivables = next.receivables.filter((r) => r.entryId !== entry.id);
+    return;
+  }
+  if (existing) {
+    existing.debtorId = entry.debtorId;
+    existing.amountCents = entry.amountCents;
+    return;
+  }
+  next.receivables.push({
+    id: ctx.newId('rec'),
+    entryId: entry.id,
+    debtorId: entry.debtorId,
+    amountCents: entry.amountCents,
+    createdAt: ctx.now,
+    settled: false,
+  });
+}
+
+export function addEntry(state, params, rawCtx) {
+  const ctx = checkCtx(rawCtx);
+  const next = clone(state);
+  const normalized = validateEntryPayload(next, params, null);
+  const entry = {
+    id: ctx.newId('entry'),
+    date: normalized.date,
+    competenceMonth: normalized.competenceMonth,
+    description: normalized.description,
+    amountCents: normalized.amountCents,
+    method: normalized.method,
+    cardId: normalized.cardId,
+    categoryId: normalized.categoryId,
+    source: params?.source === 'import' ? 'import' : 'manual',
+    reimbursable: normalized.reimbursable,
+    debtorId: normalized.debtorId,
     reserveUses: [],
     createdAt: ctx.now,
     updatedAt: ctx.now,
   };
   if (params?.batchId) entry.batchId = params.batchId;
-  if (purchaseId) {
-    entry.purchaseId = purchaseId;
-    entry.installmentNumber = installmentNumber;
-    entry.installmentTotal = installmentTotal;
+  if (normalized.purchaseId) {
+    entry.purchaseId = normalized.purchaseId;
+    entry.installmentNumber = normalized.installmentNumber;
+    entry.installmentTotal = normalized.installmentTotal;
   }
-  if (recurringId) entry.recurringId = recurringId;
-
-  // Uso de reserva: limitado ao valor do lançamento e ao saldo de cada objetivo.
-  // O que não for coberto pela reserva fica como gasto do salário.
-  if (!reimbursable && amountCents > 0 && Array.isArray(params?.reserveUses) && params.reserveUses.length > 0) {
-    let remaining = amountCents;
-    const usedByGoal = new Map();
-    for (const req of params.reserveUses) {
-      if (!req || typeof req.goalId !== 'string') throw new Error('Objetivo da reserva inválido.');
-      if (!next.goals.some((g) => g.id === req.goalId)) throw new Error('Objetivo da reserva não encontrado.');
-      const requested = req.amountCents;
-      assertInt(requested, 'Valor da reserva');
-      if (requested <= 0) throw new Error('O valor da reserva deve ser maior que zero.');
-      const availableForEntry = Math.min(requested, remaining);
-      if (availableForEntry <= 0) continue;
-      const drawn = drawFromGoal(next, req.goalId, availableForEntry, date, rawCtx, {
-        reason: 'reserve_spend',
-        entryId: entry.id,
-      });
-      if (drawn > 0) {
-        remaining -= drawn;
-        usedByGoal.set(req.goalId, (usedByGoal.get(req.goalId) || 0) + drawn);
-      }
-    }
-    entry.reserveUses = [...usedByGoal.entries()].map(([goalId, value]) => ({ goalId, amountCents: value }));
-  }
-
+  if (normalized.recurringId) entry.recurringId = normalized.recurringId;
+  applyEntryReserveUses(next, entry, params?.reserveUses, rawCtx);
   next.entries.push(entry);
-  if (reimbursable) {
-    next.receivables.push({
-      id: ctx.newId('rec'),
-      entryId: entry.id,
-      debtorId,
-      amountCents,
-      createdAt: ctx.now,
-      settled: false,
-    });
+  syncReceivable(next, entry, ctx);
+  return touch(next, ctx);
+}
+
+export function updateEntry(state, params, rawCtx) {
+  const ctx = checkCtx(rawCtx);
+  const idx = state.entries.findIndex((e) => e.id === params?.id);
+  if (idx === -1) throw new Error('Lançamento não encontrado.');
+  const next = clone(state);
+  const entry = next.entries[idx];
+  const normalized = validateEntryPayload(next, params, entry.id);
+  const existingRec = next.receivables.find((r) => r.entryId === entry.id);
+  if (existingRec?.settled) {
+    const unchanged = normalized.reimbursable
+      && existingRec.debtorId === normalized.debtorId
+      && existingRec.amountCents === normalized.amountCents;
+    if (!unchanged) {
+      throw new Error('Este reembolsável já foi recebido. Desfaça a baixa antes de alterar valor, devedor ou a marcação de reembolsável.');
+    }
   }
+  refundEntryReserveUses(next, entry, ctx);
+  entry.date = normalized.date;
+  entry.competenceMonth = normalized.competenceMonth;
+  entry.description = normalized.description;
+  entry.amountCents = normalized.amountCents;
+  entry.method = normalized.method;
+  entry.cardId = normalized.cardId;
+  entry.categoryId = normalized.categoryId;
+  entry.reimbursable = normalized.reimbursable;
+  entry.debtorId = normalized.debtorId;
+  entry.reserveUses = [];
+  if (normalized.purchaseId) {
+    entry.purchaseId = normalized.purchaseId;
+    entry.installmentNumber = normalized.installmentNumber;
+    entry.installmentTotal = normalized.installmentTotal;
+  } else {
+    delete entry.purchaseId;
+    delete entry.installmentNumber;
+    delete entry.installmentTotal;
+  }
+  if (normalized.recurringId) entry.recurringId = normalized.recurringId;
+  else delete entry.recurringId;
+  entry.updatedAt = ctx.now;
+  applyEntryReserveUses(next, entry, params?.reserveUses, rawCtx);
+  syncReceivable(next, entry, ctx);
   return touch(next, ctx);
 }
 
@@ -561,40 +673,14 @@ export function removeEntry(state, params, rawCtx) {
   const ctx = checkCtx(rawCtx);
   const idx = state.entries.findIndex((e) => e.id === params?.id);
   if (idx === -1) throw new Error('Lançamento não encontrado.');
-  const entry = state.entries[idx];
   const next = clone(state);
+  const entry = next.entries[idx];
   const receivables = next.receivables.filter((r) => r.entryId === entry.id);
   if (receivables.some((r) => r.settled)) {
     throw new Error('Este reembolsável já foi recebido e não pode ser excluído.');
   }
   next.receivables = next.receivables.filter((r) => r.entryId !== entry.id);
-
-  // Desfaz retiradas de reserva feitas por este lançamento, devolvendo saldo aos ativos.
-  if (Array.isArray(entry.reserveUses) && entry.reserveUses.length > 0) {
-    const withdrawals = next.events.filter(
-      (e) => e.type === 'withdrawal' && e.reason === 'reserve_spend' && e.entryId === entry.id,
-    );
-    for (const ev of withdrawals) {
-      const asset = next.assets.find((a) => a.id === ev.assetId);
-      if (!asset) throw new Error('Ativo da reserva não encontrado para estorno.');
-      asset.balanceCents += ev.amountCents;
-      asset.updatedAt = ctx.now;
-      const pos = next.positions.find((p) => p.assetId === ev.assetId && p.goalId === ev.goalId);
-      if (pos) pos.amountCents += ev.amountCents;
-      else {
-        next.positions.push({
-          id: ctx.newId('pos'),
-          assetId: ev.assetId,
-          goalId: ev.goalId,
-          amountCents: ev.amountCents,
-        });
-      }
-    }
-    next.events = next.events.filter(
-      (e) => !(e.type === 'withdrawal' && e.reason === 'reserve_spend' && e.entryId === entry.id),
-    );
-  }
-
+  refundEntryReserveUses(next, entry, ctx);
   next.entries.splice(idx, 1);
   return touch(next, ctx);
 }

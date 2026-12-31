@@ -59,6 +59,7 @@ function entriesTable(entries) {
       <td data-label="Forma">${esc(method)}</td>
       <td data-label="Valor" class="num${negative ? ' text-green-strong' : ''}">${esc(formatBRL(entry.amountCents))}</td>
       <td class="cell-actions" data-label="Ações">
+        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="edit-entry" data-id="${esc(entry.id)}" aria-label="Editar lançamento ${esc(entry.description)}" title="Editar lançamento">${icon('edit', 16)}</button>
         <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-delete-entry" data-id="${esc(entry.id)}" aria-label="Excluir lançamento ${esc(entry.description)}" title="Excluir lançamento">${icon('trash', 16)}</button>
       </td>
     </tr>`;

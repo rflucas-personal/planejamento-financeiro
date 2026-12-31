@@ -5,7 +5,7 @@ import { createEmptyState } from '../../app/js/core/model.js';
 import {
   addIncome, removeIncome, setBudget, setContribution, addCard, addDebtor,
   addRule, addCategory, removeCategory, removeCard, addRecurring, setRecurringActive,
-  removeRecurring, addPurchase, addEntry, removeEntry, settleReceivable, removePurchase, matchRule,
+  removeRecurring, addPurchase, addEntry, updateEntry, removeEntry, settleReceivable, removePurchase, matchRule,
 } from '../../app/js/core/planning.js';
 import { addGoal, addAsset, contribute, goalBalance, goalSummaries } from '../../app/js/core/wealth.js';
 import { computeMonth, collectForecast } from '../../app/js/core/selectors.js';
@@ -356,6 +356,242 @@ test('excluir reembolsável em aberto remove o recebível e estorno reduz consum
   const m = computeMonth(s, '2026-08');
   assert.equal(m.salarySpentTotalCents, 7500);
   assert.equal(m.budgetRows.find((r) => r.categoryId === 'cat-mercado').salarySpentCents, 7500);
+});
+
+test('editar lançamento corrige campos, competência e orçamento sem trocar a identidade', () => {
+  let { s, ctx, cardId } = withCardAndDebtor();
+  s = setBudget(s, { month: '2026-08', categoryId: 'cat-mercado', amountCents: 50000 }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-10', description: 'Compra original', amountCents: 10000, method: 'pix',
+    categoryId: 'cat-mercado', source: 'import', batchId: 'batch-teste',
+  }, ctx);
+  const id = s.entries[0].id;
+  const createdAt = s.entries[0].createdAt;
+
+  s = updateEntry(s, {
+    id, date: '2026-08-12', description: 'Compra corrigida', amountCents: 12000,
+    method: 'pix', categoryId: 'cat-casa',
+  }, ctx);
+  assert.equal(s.entries.length, 1);
+  assert.equal(s.entries[0].id, id);
+  assert.equal(s.entries[0].createdAt, createdAt);
+  assert.equal(s.entries[0].source, 'import');
+  assert.equal(s.entries[0].batchId, 'batch-teste');
+  assert.equal(s.entries[0].description, 'Compra corrigida');
+  assert.equal(s.entries[0].amountCents, 12000);
+  assert.equal(s.entries[0].categoryId, 'cat-casa');
+  assert.equal(computeMonth(s, '2026-08').budgetRows.find((r) => r.categoryId === 'cat-mercado').salarySpentCents, 0);
+  assert.equal(computeMonth(s, '2026-08').budgetRows.find((r) => r.categoryId === 'cat-casa').salarySpentCents, 12000);
+
+  // Trocar para cartão muda a competência para o mês da fatura; voltar para PIX limpa o cartão.
+  s = updateEntry(s, {
+    id, date: '2026-08-12', description: 'Compra corrigida', amountCents: 12000,
+    method: 'card', cardId, invoiceMonth: '2026-09', categoryId: 'cat-casa',
+  }, ctx);
+  assert.equal(s.entries[0].competenceMonth, '2026-09');
+  assert.equal(s.entries[0].cardId, cardId);
+  assert.equal(computeMonth(s, '2026-08').entries.length, 0);
+  assert.equal(computeMonth(s, '2026-09').entries.length, 1);
+  s = updateEntry(s, {
+    id, date: '2026-08-12', description: 'Compra corrigida', amountCents: 12000,
+    method: 'pix', categoryId: 'cat-casa',
+  }, ctx);
+  assert.equal(s.entries[0].competenceMonth, '2026-08');
+  assert.equal(s.entries[0].cardId, null);
+  assert.throws(() => updateEntry(s, {
+    id: 'nao-existe', date: '2026-08-12', description: 'X', amountCents: 100, method: 'pix', categoryId: 'cat-casa',
+  }, ctx), /não encontrado/);
+});
+
+test('editar reembolsável sincroniza o recebível e protege recebível já recebido', () => {
+  let { s, ctx, debtorId } = withCardAndDebtor();
+  s = addEntry(s, {
+    date: '2026-08-04', description: 'Para terceiro', amountCents: 24000, method: 'pix',
+    categoryId: 'cat-casa', reimbursable: true, debtorId,
+  }, ctx);
+  const entryId = s.entries[0].id;
+  const receivableId = s.receivables[0].id;
+
+  // Alterar valor mantém o mesmo recebível em aberto, recalculado.
+  s = updateEntry(s, {
+    id: entryId, date: '2026-08-05', description: 'Para terceiro corrigido', amountCents: 30000,
+    method: 'pix', categoryId: 'cat-casa', reimbursable: true, debtorId,
+  }, ctx);
+  assert.equal(s.receivables.length, 1);
+  assert.equal(s.receivables[0].id, receivableId);
+  assert.equal(s.receivables[0].amountCents, 30000);
+  assert.equal(computeMonth(s, '2026-08').reimbursableTotalCents, 30000);
+
+  // Desmarcar reembolsável remove o recebível em aberto e traz o gasto para o orçamento.
+  s = updateEntry(s, {
+    id: entryId, date: '2026-08-05', description: 'Para terceiro corrigido', amountCents: 30000,
+    method: 'pix', categoryId: 'cat-casa', reimbursable: false,
+  }, ctx);
+  assert.equal(s.receivables.length, 0);
+  assert.equal(computeMonth(s, '2026-08').salarySpentTotalCents, 30000);
+
+  // Remarcar cria novo recebível em aberto; após baixa, só campos não financeiros podem mudar.
+  s = updateEntry(s, {
+    id: entryId, date: '2026-08-05', description: 'Para terceiro corrigido', amountCents: 30000,
+    method: 'pix', categoryId: 'cat-casa', reimbursable: true, debtorId,
+  }, ctx);
+  assert.equal(s.receivables.length, 1);
+  s = settleReceivable(s, { id: s.receivables[0].id, date: '2026-08-10' }, ctx);
+  const settledId = s.receivables[0].id;
+  s = updateEntry(s, {
+    id: entryId, date: '2026-08-05', description: 'Reclassificado', amountCents: 30000,
+    method: 'pix', categoryId: 'cat-outros', reimbursable: true, debtorId,
+  }, ctx);
+  assert.equal(s.receivables.length, 1);
+  assert.equal(s.receivables[0].id, settledId);
+  assert.equal(s.receivables[0].settled, true);
+
+  const before = JSON.stringify(s.entries);
+  assert.throws(() => updateEntry(s, {
+    id: entryId, date: '2026-08-05', description: 'Reclassificado', amountCents: 31000,
+    method: 'pix', categoryId: 'cat-outros', reimbursable: true, debtorId,
+  }, ctx), /já foi recebido/);
+  assert.throws(() => updateEntry(s, {
+    id: entryId, date: '2026-08-05', description: 'Reclassificado', amountCents: 30000,
+    method: 'pix', categoryId: 'cat-outros', reimbursable: false,
+  }, ctx), /já foi recebido/);
+  assert.equal(JSON.stringify(s.entries), before);
+  assert.equal(s.receivables.length, 1);
+  assert.equal(s.receivables[0].settled, true);
+});
+
+test('editar lançamento com reserva devolve e reaplica a retirada sem duplicar eventos', () => {
+  let { s, ctx, debtorId } = withCardAndDebtor();
+  s = addGoal(s, { name: 'Gatas', targetCents: 0 }, ctx);
+  const goalId = s.goals[0].id;
+  s = addAsset(s, { name: 'CDB', type: 'CDB', balanceCents: 0 }, ctx);
+  const assetId = s.assets[0].id;
+  s = contribute(s, { assetId, date: '2026-08-01', allocations: [{ goalId, amountCents: 10000 }] }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-12', description: 'Consulta', amountCents: 16000, method: 'pix',
+    categoryId: 'cat-gatas', reserveUses: [{ goalId, amountCents: 6000 }],
+  }, ctx);
+  const id = s.entries[0].id;
+  assert.equal(goalBalance(s, goalId), 4000);
+
+  // Trocar o valor usado da reserva de 6.000 para 8.000.
+  s = updateEntry(s, {
+    id, date: '2026-08-12', description: 'Consulta', amountCents: 16000, method: 'pix',
+    categoryId: 'cat-gatas', reserveUses: [{ goalId, amountCents: 8000 }],
+  }, ctx);
+  assert.equal(goalBalance(s, goalId), 2000);
+  assert.equal(s.assets.find((a) => a.id === assetId).balanceCents, 2000);
+  assert.equal(s.positions[0].amountCents, 2000);
+  assert.deepEqual(s.entries[0].reserveUses, [{ goalId, amountCents: 8000 }]);
+  assert.equal(s.events.filter((e) => e.type === 'withdrawal' && e.reason === 'reserve_spend').length, 1);
+
+  // Remover o uso da reserva devolve tudo.
+  s = updateEntry(s, {
+    id, date: '2026-08-12', description: 'Consulta', amountCents: 16000, method: 'pix',
+    categoryId: 'cat-gatas', reserveUses: [],
+  }, ctx);
+  assert.equal(goalBalance(s, goalId), 10000);
+  assert.equal(s.assets.find((a) => a.id === assetId).balanceCents, 10000);
+  assert.equal(s.entries[0].reserveUses.length, 0);
+  assert.equal(s.events.filter((e) => e.type === 'withdrawal' && e.reason === 'reserve_spend').length, 0);
+  assert.equal(computeMonth(s, '2026-08').salarySpentTotalCents, 16000);
+
+  // Pedido de reserva maior que o lançamento fica limitado ao valor do lançamento.
+  s = updateEntry(s, {
+    id, date: '2026-08-12', description: 'Consulta', amountCents: 10000, method: 'pix',
+    categoryId: 'cat-gatas', reserveUses: [{ goalId, amountCents: 15000 }],
+  }, ctx);
+  assert.deepEqual(s.entries[0].reserveUses, [{ goalId, amountCents: 10000 }]);
+  assert.equal(goalBalance(s, goalId), 0);
+
+  // Virar reembolsável devolve a reserva e não aceita reserva junto.
+  assert.throws(() => updateEntry(s, {
+    id, date: '2026-08-12', description: 'Consulta', amountCents: 10000, method: 'pix',
+    categoryId: 'cat-gatas', reimbursable: true, debtorId, reserveUses: [{ goalId, amountCents: 1000 }],
+  }, ctx), /não pode usar reserva/);
+  s = updateEntry(s, {
+    id, date: '2026-08-12', description: 'Consulta', amountCents: 10000, method: 'pix',
+    categoryId: 'cat-gatas', reimbursable: true, debtorId, reserveUses: [],
+  }, ctx);
+  assert.equal(goalBalance(s, goalId), 10000);
+  assert.equal(s.entries[0].reserveUses.length, 0);
+  assert.equal(s.receivables[0].amountCents, 10000);
+});
+
+test('editar vínculo de parcela e recorrência ignora o próprio lançamento e impede duplicidade', () => {
+  let { s, ctx, cardId } = withCardAndDebtor();
+  s = addPurchase(s, {
+    description: 'Notebook Teste', totalCents: 30000, installmentCount: 3,
+    firstInvoiceMonth: '2026-08', cardId, categoryId: 'cat-casa',
+  }, ctx);
+  const purchaseId = s.purchases[0].id;
+  s = addEntry(s, {
+    date: '2026-08-10', description: 'Notebook Teste 1/3', amountCents: 10000, method: 'card',
+    cardId, invoiceMonth: '2026-08', categoryId: 'cat-casa', purchaseId, installmentNumber: 1,
+  }, ctx);
+  const entryId = s.entries[0].id;
+
+  // Editar mantendo o mesmo vínculo não conflita consigo mesmo.
+  s = updateEntry(s, {
+    id: entryId, date: '2026-08-11', description: 'Notebook Teste (1/3) corrigido', amountCents: 10000,
+    method: 'card', cardId, invoiceMonth: '2026-08', categoryId: 'cat-casa', purchaseId, installmentNumber: 1,
+  }, ctx);
+  assert.equal(s.entries[0].purchaseId, purchaseId);
+  assert.equal(s.entries[0].installmentNumber, 1);
+  assert.equal(collectForecast(s, '2026-08').some((i) => i.kind === 'installment'), false);
+
+  // Outro lançamento ocupando a parcela 2 impede o vínculo duplicado.
+  s = addEntry(s, {
+    date: '2026-09-10', description: 'Notebook Teste 2/3', amountCents: 10000, method: 'card',
+    cardId, invoiceMonth: '2026-09', categoryId: 'cat-casa', purchaseId, installmentNumber: 2,
+  }, ctx);
+  assert.throws(() => updateEntry(s, {
+    id: entryId, date: '2026-08-11', description: 'Teste', amountCents: 10000,
+    method: 'card', cardId, invoiceMonth: '2026-09', categoryId: 'cat-casa', purchaseId, installmentNumber: 2,
+  }, ctx), /já está vinculada/);
+
+  // Desvincular (PIX) limpa a parcela e faz a previsão 1/3 voltar.
+  s = updateEntry(s, {
+    id: entryId, date: '2026-08-11', description: 'Notebook avulso', amountCents: 10000,
+    method: 'pix', categoryId: 'cat-casa',
+  }, ctx);
+  const unlinked = s.entries.find((e) => e.id === entryId);
+  assert.equal(unlinked.purchaseId, undefined);
+  assert.equal(unlinked.cardId, null);
+  assert.equal(collectForecast(s, '2026-08').some((i) => i.kind === 'installment' && i.installmentNumber === 1), true);
+
+  // Recorrência: mesmo mês/registro não conflita consigo; outro mês já ocupado conflita.
+  s = addRecurring(s, {
+    description: 'Aluguel Teste', amountCents: 150000, categoryId: 'cat-moradia',
+    method: 'pix', day: 5, startMonth: '2026-08',
+  }, ctx);
+  const recurringId = s.recurring[0].id;
+  s = addEntry(s, {
+    date: '2026-08-05', description: 'Aluguel Teste', amountCents: 150000, method: 'pix',
+    categoryId: 'cat-moradia', recurringId,
+  }, ctx);
+  const augRecEntryId = s.entries.find((e) => e.recurringId === recurringId && e.competenceMonth === '2026-08').id;
+  s = updateEntry(s, {
+    id: augRecEntryId, date: '2026-08-06', description: 'Aluguel corrigido', amountCents: 150000,
+    method: 'pix', categoryId: 'cat-moradia', recurringId,
+  }, ctx);
+  assert.equal(s.entries.find((e) => e.id === augRecEntryId).recurringId, recurringId);
+  assert.equal(collectForecast(s, '2026-08').some((i) => i.kind === 'recurring' && i.recurringId === recurringId), false);
+  s = addEntry(s, {
+    date: '2026-09-05', description: 'Aluguel setembro', amountCents: 150000, method: 'pix',
+    categoryId: 'cat-moradia', recurringId,
+  }, ctx);
+  const sepRecEntryId = s.entries.find((e) => e.recurringId === recurringId && e.competenceMonth === '2026-09').id;
+  assert.throws(() => updateEntry(s, {
+    id: augRecEntryId, date: '2026-09-06', description: 'Aluguel', amountCents: 150000,
+    method: 'pix', categoryId: 'cat-moradia', recurringId,
+  }, ctx), /Já existe um lançamento vinculado/);
+  s = updateEntry(s, {
+    id: sepRecEntryId, date: '2026-09-07', description: 'Aluguel setembro corrigido', amountCents: 155000,
+    method: 'pix', categoryId: 'cat-moradia', recurringId,
+  }, ctx);
+  assert.equal(s.entries.find((e) => e.id === sepRecEntryId).amountCents, 155000);
+  assert.equal(s.entries.filter((e) => e.recurringId === recurringId).length, 2);
 });
 
 test('regras: padrão mais longo vence e empate fica com a regra mais antiga', () => {

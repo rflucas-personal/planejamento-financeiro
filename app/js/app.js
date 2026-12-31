@@ -650,6 +650,9 @@ async function handleAction(action, el) {
     case 'settle-receivable':
       openSettleDialog(app, id);
       break;
+    case 'edit-entry':
+      openEntryDialog(app, { entryId: id });
+      break;
     case 'ask-delete-entry':
       confirmRemoveEntry(id);
       break;
