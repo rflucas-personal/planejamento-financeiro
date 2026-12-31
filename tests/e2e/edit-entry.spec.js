@@ -80,7 +80,7 @@ test('edita lançamento já inserido: corrige dados, reclassifica e sincroniza r
   const receivablesEmpty = page.locator('section[aria-labelledby="receivables-title"]');
   await expect(receivablesEmpty).toContainText('Nenhum valor a receber');
   await expect(receivablesEmpty).not.toContainText('Mercado corrigido');
-  await expect(page.locator('section[aria-labelledby="all-entries-title"]')).not.toContainText('Reembolsável');
+  await expect(page.locator('section[aria-labelledby="all-entries-title"] tbody tr').first()).not.toContainText('Reembolsável');
 
   // Erro de valor fica no diálogo de edição e não altera o lançamento.
   await page.getByRole('button', { name: 'Editar lançamento Mercado corrigido' }).click();

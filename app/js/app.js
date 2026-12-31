@@ -43,6 +43,16 @@ const ROUTE_TITLES = {
   ajustes: 'Ajustes',
 };
 const MONTH_STORAGE_KEY = 'planejamento-financeiro:month';
+const EMPTY_ENTRIES_FILTER = {
+  query: '',
+  month: 'all',
+  categoryId: 'all',
+  cardId: 'all',
+  method: 'all',
+  reimbursable: 'all',
+  direction: 'all',
+  debtorId: 'all',
+};
 
 const els = {
   view: /** @type {HTMLElement} */ (document.getElementById('view')),
@@ -108,7 +118,7 @@ const app = {
   ui: {
     route: routeFromHash(),
     month: readSessionMonth(),
-    entriesFilter: { query: '', month: 'all' },
+    entriesFilter: { ...EMPTY_ENTRIES_FILTER },
     importDraft: {
       kind: 'card',
       text: '',
@@ -713,7 +723,7 @@ async function handleAction(action, el) {
       break;
     }
     case 'clear-entry-filter':
-      app.ui.entriesFilter = { query: '', month: 'all' };
+      app.ui.entriesFilter = { ...EMPTY_ENTRIES_FILTER };
       render();
       break;
     case 'import-kind': {
@@ -984,11 +994,22 @@ document.addEventListener('submit', (event) => {
 
   if (form.id === 'entries-filter') {
     event.preventDefault();
-    const query = form.querySelector('#entries-query');
-    const month = form.querySelector('#entries-month');
+    const valueOf = (id, fallback = 'all') => {
+      const field = form.querySelector(`#${id}`);
+      if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) {
+        return field.value || fallback;
+      }
+      return fallback;
+    };
     app.ui.entriesFilter = {
-      query: query instanceof HTMLInputElement ? query.value : '',
-      month: month instanceof HTMLSelectElement ? month.value : 'all',
+      query: valueOf('entries-query', ''),
+      month: valueOf('entries-month'),
+      categoryId: valueOf('entries-category'),
+      cardId: valueOf('entries-card'),
+      method: valueOf('entries-method'),
+      reimbursable: valueOf('entries-reimbursable'),
+      direction: valueOf('entries-direction'),
+      debtorId: valueOf('entries-debtor'),
     };
     render();
     const input = document.getElementById('entries-query');

@@ -27,6 +27,7 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 
 - Mês: receitas planejadas, orçamento por categoria, aportes planejados, realizado, previsto e sobra.
 - Lançamentos manuais de despesas e estornos, com forma de pagamento, vínculo opcional a parcela/recorrente, reembolsável e uso de reserva; edição e exclusão de lançamentos já inseridos.
+- Movimentos: busca e filtros combináveis por competência, categoria, cartão, forma de pagamento, reembolsável, tipo (despesa/crédito) e devedor.
 - Compromissos: compras parceladas e despesas recorrentes; projeção dos próximos meses.
 - Importação de fatura de cartão e de débito/PIX/dinheiro, com regras de classificação, deduplicação e criação/vínculo de parcelamentos.
 - Reembolsáveis: devedores, recebíveis, baixa integral e resumo de valores em aberto.

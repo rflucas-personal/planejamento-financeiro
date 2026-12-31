@@ -1,5 +1,5 @@
 // Tela Lançamentos: todos os movimentos com filtro e valores a receber.
-import { METHOD_LABELS, normalizeText } from '../core/model.js';
+import { METHOD_LABELS, PAYMENT_METHODS, normalizeText } from '../core/model.js';
 import { monthShortLabel, formatDateShort } from '../core/month.js';
 import { reservedAmount, receivableSummaries } from '../core/selectors.js';
 import {
@@ -147,22 +147,69 @@ function receivablesSection(state) {
 }
 
 export function renderEntries(state, ui) {
-  const filter = ui.entriesFilter;
+  const filter = {
+    query: '',
+    month: 'all',
+    categoryId: 'all',
+    cardId: 'all',
+    method: 'all',
+    reimbursable: 'all',
+    direction: 'all',
+    debtorId: 'all',
+    ...(ui.entriesFilter || {}),
+  };
   const all = enrichEntries(state);
   const months = [...new Set(state.entries.map((e) => e.competenceMonth))].sort().reverse();
   const query = normalizeText(filter.query);
   const visible = all.filter((entry) => {
     if (filter.month !== 'all' && entry.competenceMonth !== filter.month) return false;
+    if (filter.categoryId !== 'all' && entry.categoryId !== filter.categoryId) return false;
+    if (filter.cardId !== 'all') {
+      if (filter.cardId === 'none') {
+        if (entry.cardId) return false;
+      } else if (entry.cardId !== filter.cardId) return false;
+    }
+    if (filter.method !== 'all' && entry.method !== filter.method) return false;
+    if (filter.reimbursable === 'yes' && !entry.reimbursable) return false;
+    if (filter.reimbursable === 'no' && entry.reimbursable) return false;
+    if (filter.direction === 'expense' && entry.amountCents <= 0) return false;
+    if (filter.direction === 'credit' && entry.amountCents >= 0) return false;
+    if (filter.debtorId !== 'all' && entry.debtorId !== filter.debtorId) return false;
     if (!query) return true;
-    const haystack = normalizeText(`${entry.description} ${entry.categoryName} ${entry.debtorName || ''} ${entry.methodLabel}`);
+    const haystack = normalizeText(`${entry.description} ${entry.categoryName} ${entry.debtorName || ''} ${entry.methodLabel} ${entry.cardName || ''}`);
     return haystack.includes(query);
   });
 
   const monthOptions = [`<option value="all"${filter.month === 'all' ? ' selected' : ''}>Todos os meses</option>`]
     .concat(months.map((m) => `<option value="${esc(m)}"${filter.month === m ? ' selected' : ''}>${esc(monthShortLabel(m))}</option>`))
     .join('');
+  const categoryOptions = [`<option value="all"${filter.categoryId === 'all' ? ' selected' : ''}>Todas as categorias</option>`]
+    .concat(state.categories.map((c) => `<option value="${esc(c.id)}"${filter.categoryId === c.id ? ' selected' : ''}>${esc(c.name)}</option>`))
+    .join('');
+  const cardOptions = [
+    `<option value="all"${filter.cardId === 'all' ? ' selected' : ''}>Todos os cartões</option>`,
+    `<option value="none"${filter.cardId === 'none' ? ' selected' : ''}>Sem cartão</option>`,
+  ].concat(state.cards.map((c) => `<option value="${esc(c.id)}"${filter.cardId === c.id ? ' selected' : ''}>${esc(c.name)}</option>`))
+    .join('');
+  const methodOptions = [`<option value="all"${filter.method === 'all' ? ' selected' : ''}>Todas as formas</option>`]
+    .concat(PAYMENT_METHODS.map((m) => `<option value="${esc(m)}"${filter.method === m ? ' selected' : ''}>${esc(METHOD_LABELS[m] || m)}</option>`))
+    .join('');
+  const reimbursableOptions = [
+    ['all', 'Todos'],
+    ['yes', 'Só reembolsáveis'],
+    ['no', 'Só domésticos'],
+  ].map(([value, label]) => `<option value="${value}"${filter.reimbursable === value ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  const directionOptions = [
+    ['all', 'Todos os tipos'],
+    ['expense', 'Despesas'],
+    ['credit', 'Estornos e créditos'],
+  ].map(([value, label]) => `<option value="${value}"${filter.direction === value ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  const debtorOptions = [`<option value="all"${filter.debtorId === 'all' ? ' selected' : ''}>Todos os devedores</option>`]
+    .concat(state.debtors.map((d) => `<option value="${esc(d.id)}"${filter.debtorId === d.id ? ' selected' : ''}>${esc(d.name)}</option>`))
+    .join('');
 
-  const hasFilter = filter.month !== 'all' || String(filter.query || '').trim() !== '';
+  const hasFilter = String(filter.query || '').trim() !== ''
+    || ['month', 'categoryId', 'cardId', 'method', 'reimbursable', 'direction', 'debtorId'].some((key) => filter[key] !== 'all');
 
   const head = pageHead({
     eyebrow: 'Lançamentos',
@@ -172,13 +219,37 @@ export function renderEntries(state, ui) {
   });
 
   const filterForm = `<form id="entries-filter" class="card filter-card" aria-label="Filtrar lançamentos">
-    <div class="field">
+    <div class="field filter-query">
       <label for="entries-query">Buscar</label>
-      <input id="entries-query" name="entries-query" type="search" value="${esc(filter.query)}" placeholder="Descrição, categoria ou devedor" autocomplete="off">
+      <input id="entries-query" name="entries-query" type="search" value="${esc(filter.query)}" placeholder="Descrição, categoria, cartão ou devedor" autocomplete="off">
     </div>
     <div class="field">
       <label for="entries-month">Competência</label>
       <select id="entries-month" name="entries-month">${monthOptions}</select>
+    </div>
+    <div class="field">
+      <label for="entries-category">Categoria</label>
+      <select id="entries-category" name="entries-category">${categoryOptions}</select>
+    </div>
+    <div class="field">
+      <label for="entries-card">Cartão</label>
+      <select id="entries-card" name="entries-card">${cardOptions}</select>
+    </div>
+    <div class="field">
+      <label for="entries-method">Forma de pagamento</label>
+      <select id="entries-method" name="entries-method">${methodOptions}</select>
+    </div>
+    <div class="field">
+      <label for="entries-reimbursable">Reembolsável</label>
+      <select id="entries-reimbursable" name="entries-reimbursable">${reimbursableOptions}</select>
+    </div>
+    <div class="field">
+      <label for="entries-direction">Tipo</label>
+      <select id="entries-direction" name="entries-direction">${directionOptions}</select>
+    </div>
+    <div class="field">
+      <label for="entries-debtor">Devedor</label>
+      <select id="entries-debtor" name="entries-debtor">${debtorOptions}</select>
     </div>
     <div class="filter-actions">
       <button type="submit" class="btn">Filtrar</button>
@@ -196,7 +267,7 @@ export function renderEntries(state, ui) {
   } else if (visible.length === 0) {
     listHtml = emptyState({
       title: 'Nenhum lançamento encontrado',
-      text: 'Ajuste a busca ou o filtro de competência para ver outros movimentos.',
+      text: 'Ajuste a busca ou os filtros para ver outros movimentos.',
       actions: '<button type="button" class="btn btn-sm" data-action="clear-entry-filter">Limpar filtros</button>',
     });
   } else {
@@ -210,7 +281,7 @@ export function renderEntries(state, ui) {
       ${sectionHead({
         id: 'all-entries-title',
         title: 'Movimentos',
-        subtitle: 'Filtre por competência ou busque pela descrição.',
+        subtitle: 'Filtre por competência, categoria, cartão, forma, reembolsável, tipo ou devedor.',
       })}
       ${filterForm}
       ${listHtml}
