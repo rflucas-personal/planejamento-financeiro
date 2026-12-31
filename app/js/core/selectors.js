@@ -4,6 +4,7 @@ import { addMonths, monthRange } from './month.js';
 import { sumCents } from './money.js';
 import { goalSummaries, assetSummaries, goalBalance } from './wealth.js';
 import { resolvePlan } from './plan.js';
+import { computeAllocations } from './allocations.js';
 
 export function reservedAmount(entry) {
   if (!Array.isArray(entry.reserveUses)) return 0;
@@ -68,6 +69,7 @@ export function computeMonth(state, month) {
   const cardsById = new Map(state.cards.map((c) => [c.id, c]));
   const goalsById = new Map(state.goals.map((g) => [g.id, g]));
   const debtorsById = new Map(state.debtors.map((d) => [d.id, d]));
+  const allocations = computeAllocations(state, month);
 
   const incomes = (plan.incomes || []).map((i) => ({ ...i }));
   const incomeTotalCents = sumCents(incomes.map((i) => i.amountCents));
@@ -98,11 +100,14 @@ export function computeMonth(state, month) {
     if (budgetCents === 0 && salarySpentCents === 0 && reserveSpentCents === 0 && forecastCents === 0) continue;
     const remainingCents = budgetCents - salarySpentCents;
     const excessCents = budgetCents > 0 ? Math.max(salarySpentCents - budgetCents, 0) : 0;
+    const linkedGoal = category.goalId ? goalsById.get(category.goalId) : null;
     budgetRows.push({
       categoryId: category.id,
       name: category.name,
       group: category.group,
       categoryColor: categoryColor(category),
+      goalId: linkedGoal ? linkedGoal.id : null,
+      goalName: linkedGoal ? linkedGoal.name : 'Sem objetivo',
       budgetCents,
       salarySpentCents,
       reserveSpentCents,
@@ -119,24 +124,38 @@ export function computeMonth(state, month) {
   const contributionRows = [];
   let effectiveContributionsCents = 0;
   for (const goal of state.goals) {
-    const plannedRawCents = plan.contributions?.[goal.id] || 0;
+    const mode = goal.mode || 'manual';
+    const plannedRawCents = mode === 'manual' || mode === 'fixed' ? (plan.contributions?.[goal.id] || 0) : 0;
     if (plannedRawCents <= 0) continue;
     const balance = goalBalance(state, goal.id);
-    const missing = goal.targetCents > 0 ? Math.max(goal.targetCents - balance, 0) : null;
-    const plannedEffectiveCents = missing === null ? plannedRawCents : Math.min(plannedRawCents, missing);
+    const capCents = Number.isSafeInteger(goal.capCents) ? goal.capCents : (goal.targetCents || 0);
+    const missingCap = capCents > 0 ? Math.max(capCents - balance, 0) : null;
+    const plannedEffectiveCents = missingCap === null ? plannedRawCents : Math.min(plannedRawCents, missingCap);
     effectiveContributionsCents += plannedEffectiveCents;
+    const targetCents = goal.targetCents || 0;
     contributionRows.push({
       goalId: goal.id,
       name: goal.name,
       plannedRawCents,
       plannedEffectiveCents,
       balanceCents: balance,
-      targetCents: goal.targetCents,
-      missingCents: missing,
-      reached: goal.targetCents > 0 && balance >= goal.targetCents,
+      targetCents,
+      missingCents: targetCents > 0 ? Math.max(targetCents - balance, 0) : null,
+      reached: targetCents > 0 && balance >= targetCents,
+      capReached: capCents > 0 && balance >= capCents,
     });
   }
   const plannedLeftoverCents = incomeTotalCents - budgetsTotalCents - effectiveContributionsCents;
+  const leftoverGoal = allocations.rows.find((row) => row.mode === 'leftover') || null;
+  const leftoverRoom = leftoverGoal
+    ? (leftoverGoal.capCents > 0 ? Math.max(leftoverGoal.capCents - leftoverGoal.balanceCents, 0) : null)
+    : null;
+  const plannedEmergencyCents = leftoverGoal
+    ? Math.min(Math.max(plannedLeftoverCents, 0), leftoverRoom === null ? Infinity : leftoverRoom)
+    : 0;
+  const plannedOverflowCents = leftoverGoal?.overflowGoalId
+    ? Math.max(plannedLeftoverCents - plannedEmergencyCents, 0)
+    : 0;
 
   let salarySpentTotalCents = 0;
   let reserveSpentTotalCents = 0;
@@ -150,9 +169,7 @@ export function computeMonth(state, month) {
       reserveSpentTotalCents += reserved;
     }
   }
-  const contributionsMadeCents = state.events
-    .filter((e) => e.type === 'contribution' && e.month === month)
-    .reduce((acc, e) => acc + e.amountCents, 0);
+  const contributionsMadeCents = allocations.contributionsMadeCents;
 
   const entries = entriesMonth
     .map((entry) => {
@@ -203,12 +220,21 @@ export function computeMonth(state, month) {
     month,
     incomes,
     incomeTotalCents,
+    receivedIncomeTotalCents: allocations.receivedIncomeTotalCents,
+    receivedIncomes: allocations.receivedIncomes,
     budgetRows,
     budgetsTotalCents,
     contributionRows,
     effectiveContributionsCents,
     plannedLeftoverCents,
-    realizedLeftoverCents: incomeTotalCents - salarySpentTotalCents - contributionsMadeCents,
+    plannedEmergencyCents,
+    plannedOverflowCents,
+    realizedLeftoverCents: allocations.realizedLeftoverGeneratedCents,
+    unallocatedCashCents: allocations.unallocatedCashCents,
+    faltaCents: allocations.faltaCents,
+    pendingEmergencyCents: allocations.pendingEmergencyCents,
+    pendingOverflowCents: allocations.pendingOverflowCents,
+    goalRows: allocations.rows,
     forecastItems,
     forecastInstallmentsCents,
     forecastRecurringCents,
@@ -218,6 +244,9 @@ export function computeMonth(state, month) {
     domesticSpentTotalCents: salarySpentTotalCents + reserveSpentTotalCents,
     reimbursableTotalCents,
     contributionsMadeCents,
+    destinationContributionsCents: allocations.destinationContributionsCents,
+    nonDestinationContributionsCents: allocations.nonDestinationContributionsCents,
+    withdrawalsMadeCents: allocations.withdrawalsMadeCents,
     planSourceMonth: resolved.sourceMonth,
     planInherited: resolved.inherited,
     entries,

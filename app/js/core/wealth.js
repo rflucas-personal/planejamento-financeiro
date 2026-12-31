@@ -1,5 +1,5 @@
 // Objetivos, ativos, posições virtuais, aportes, rendimentos e realocações.
-import { clone, ASSET_TYPES } from './model.js';
+import { clone, ASSET_TYPES, GOAL_MODES } from './model.js';
 import { assertDate, monthOfDate } from './month.js';
 import { assertInt, allocateProportional, formatBRL } from './money.js';
 import { planFor } from './plan.js';
@@ -54,11 +54,23 @@ export function addGoal(state, params, rawCtx) {
   const targetCents = params?.targetCents ?? 0;
   assertInt(targetCents, 'Meta');
   if (targetCents < 0) throw new Error('A meta não pode ser negativa.');
+  const capCents = params?.capCents !== undefined ? params.capCents : targetCents;
+  assertInt(capCents, 'Teto');
+  if (capCents < 0) throw new Error('O teto não pode ser negativo.');
+  const mode = params?.mode === undefined ? 'manual' : params.mode;
+  if (!GOAL_MODES.includes(mode)) throw new Error('Forma de acúmulo inválida.');
+  const overflowGoalId = params?.overflowGoalId ? String(params.overflowGoalId) : null;
+  if (overflowGoalId && !state.goals.some((g) => g.id === overflowGoalId)) {
+    throw new Error('Objetivo de transbordo não encontrado.');
+  }
   const next = clone(state);
   const goal = {
     id: ctx.newId('goal'),
     name,
     targetCents,
+    capCents,
+    mode,
+    overflowGoalId,
     note: optionText(params?.note),
     createdAt: ctx.now,
   };
@@ -77,9 +89,31 @@ export function updateGoal(state, params, rawCtx) {
   const targetCents = params?.targetCents ?? 0;
   assertInt(targetCents, 'Meta');
   if (targetCents < 0) throw new Error('A meta não pode ser negativa.');
+  const currentCap = Number.isSafeInteger(goal.capCents) ? goal.capCents : (goal.targetCents || 0);
+  const capCents = params?.capCents !== undefined ? params.capCents : currentCap;
+  assertInt(capCents, 'Teto');
+  if (capCents < 0) throw new Error('O teto não pode ser negativo.');
+  const mode = params?.mode === undefined ? (goal.mode || 'manual') : params.mode;
+  if (!GOAL_MODES.includes(mode)) throw new Error('Forma de acúmulo inválida.');
+  let overflowGoalId = goal.overflowGoalId || null;
+  if (params?.overflowGoalId !== undefined) {
+    overflowGoalId = params.overflowGoalId ? String(params.overflowGoalId) : null;
+  }
+  if (overflowGoalId) {
+    if (overflowGoalId === goal.id) throw new Error('O objetivo não pode transbordar para si mesmo.');
+    if (!next.goals.some((g) => g.id === overflowGoalId)) throw new Error('Objetivo de transbordo não encontrado.');
+  }
   goal.name = name;
   goal.targetCents = targetCents;
+  goal.capCents = capCents;
+  goal.mode = mode;
+  goal.overflowGoalId = overflowGoalId;
   goal.note = optionText(params?.note);
+  if (mode !== 'categories') {
+    for (const category of next.categories) {
+      if (category.goalId === goal.id) category.goalId = null;
+    }
+  }
   next.meta.revision += 1;
   next.meta.updatedAt = ctx.now;
   return next;
@@ -91,6 +125,12 @@ export function removeGoal(state, params, rawCtx) {
   if (!goal) throw new Error('Objetivo não encontrado.');
   if (goalBalance(state, goal.id) > 0) {
     throw new Error('Este objetivo ainda tem saldo em investimentos. Resgate ou realoque antes de excluir.');
+  }
+  if (state.categories.some((c) => c.goalId === goal.id)) {
+    throw new Error('Este objetivo tem categorias vinculadas. Desvincule as categorias antes de excluir.');
+  }
+  if (state.goals.some((g) => g.id !== goal.id && g.overflowGoalId === goal.id)) {
+    throw new Error('Outro objetivo transborda para este. Ajuste o transbordo antes de excluir.');
   }
   if (state.events.some((e) => e.goalId === goal.id || e.fromGoalId === goal.id || e.toGoalId === goal.id || (Array.isArray(e.allocations) && e.allocations.some((a) => a.goalId === goal.id)))) {
     throw new Error('Este objetivo tem histórico de movimentações e não pode ser excluído.');
@@ -168,8 +208,9 @@ export function contribute(state, params, rawCtx) {
     const amountCents = item.amountCents;
     assertInt(amountCents, 'Valor do aporte');
     if (amountCents <= 0) throw new Error('Cada aporte por objetivo deve ser maior que zero.');
-    if (goal.targetCents > 0) {
-      const missing = Math.max(goal.targetCents - goalBalance(next, goal.id), 0);
+    const capCents = Number.isSafeInteger(goal.capCents) ? goal.capCents : (goal.targetCents || 0);
+    if (capCents > 0) {
+      const missing = Math.max(capCents - goalBalance(next, goal.id), 0);
       if (missing <= 0) throw new Error(`A meta de "${goal.name}" já foi atingida.`);
       if (amountCents > missing) {
         throw new Error(`O aporte para "${goal.name}" excede o que falta para a meta (${formatBRL(missing)}).`);
@@ -431,18 +472,28 @@ export function goalSummaries(state, month = null) {
   return state.goals.map((goal) => {
     const balanceCents = goalBalance(state, goal.id);
     const targetCents = goal.targetCents || 0;
+    const capCents = Number.isSafeInteger(goal.capCents) ? goal.capCents : targetCents;
     const missingCents = targetCents > 0 ? Math.max(targetCents - balanceCents, 0) : null;
+    const missingCapCents = capCents > 0 ? Math.max(capCents - balanceCents, 0) : null;
     const progress = targetCents > 0 ? Math.min(balanceCents / targetCents, 1) : null;
     const reached = targetCents > 0 && balanceCents >= targetCents;
-    const plannedRaw = month ? (planFor(state, month).contributions?.[goal.id] || 0) : 0;
-    const plannedEffectiveCents = targetCents > 0 ? Math.min(plannedRaw, missingCents ?? 0) : plannedRaw;
+    const capReached = capCents > 0 && balanceCents >= capCents;
+    const mode = goal.mode || 'manual';
+    const plannedRaw = month && (mode === 'manual' || mode === 'fixed')
+      ? (planFor(state, month).contributions?.[goal.id] || 0)
+      : 0;
+    const plannedEffectiveCents = capCents > 0 ? Math.min(plannedRaw, missingCapCents ?? 0) : plannedRaw;
     return {
       ...goal,
+      mode,
       balanceCents,
       targetCents,
+      capCents,
       missingCents,
+      missingCapCents,
       progress,
       reached,
+      capReached,
       plannedRawCents: plannedRaw,
       plannedEffectiveCents,
     };

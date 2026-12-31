@@ -6,6 +6,7 @@ import {
   addIncome, removeIncome, setBudget, setContribution, addCard, addDebtor,
   addRule, addCategory, updateCategory, removeCategory, removeCard, addRecurring, setRecurringActive,
   removeRecurring, addPurchase, addEntry, updateEntry, removeEntry, settleReceivable, removePurchase, matchRule,
+  addReceivedIncome, updateReceivedIncome, removeReceivedIncome,
 } from '../../app/js/core/planning.js';
 import { addGoal, addAsset, contribute, goalBalance, goalSummaries } from '../../app/js/core/wealth.js';
 import { computeMonth, collectForecast } from '../../app/js/core/selectors.js';
@@ -597,6 +598,7 @@ test('editar vínculo de parcela e recorrência ignora o próprio lançamento e 
 test('totais do mês separam planejado, realizado e sobra realizada', () => {
   let { s, ctx, debtorId } = withCardAndDebtor();
   s = addIncome(s, { month: '2026-08', label: 'Salário', amountCents: 500000 }, ctx);
+  s = addReceivedIncome(s, { date: '2026-08-05', description: 'Salário recebido', amountCents: 500000 }, ctx);
   s = setBudget(s, { month: '2026-08', categoryId: 'cat-mercado', amountCents: 200000 }, ctx);
   s = addEntry(s, {
     date: '2026-08-10', description: 'Mercado 1', amountCents: 30000, method: 'pix', categoryId: 'cat-mercado',
@@ -614,7 +616,25 @@ test('totais do mês separam planejado, realizado e sobra realizada', () => {
   assert.equal(m.domesticSpentTotalCents, 50000);
   assert.equal(m.reimbursableTotalCents, 7000);
   assert.equal(m.plannedLeftoverCents, 300000);
+  assert.equal(m.receivedIncomeTotalCents, 500000);
   assert.equal(m.realizedLeftoverCents, 450000);
+});
+
+test('receitas recebidas: adicionar, editar e remover', () => {
+  const ctx = makeCtx();
+  let s = createEmptyState(ctx.now());
+  s = addReceivedIncome(s, { date: '2026-08-05', description: 'Salário', amountCents: 500000 }, ctx);
+  const id = s.receivedIncomes[0].id;
+  assert.equal(s.receivedIncomes[0].amountCents, 500000);
+  assert.equal(computeMonth(s, '2026-08').receivedIncomeTotalCents, 500000);
+  s = updateReceivedIncome(s, { id, date: '2026-08-06', description: 'Salário corrigido', amountCents: 520000 }, ctx);
+  assert.equal(s.receivedIncomes[0].description, 'Salário corrigido');
+  assert.equal(computeMonth(s, '2026-08').receivedIncomeTotalCents, 520000);
+  assert.equal(computeMonth(s, '2026-09').receivedIncomeTotalCents, 0);
+  assert.throws(() => addReceivedIncome(s, { date: '2026-08-05', description: 'Zero', amountCents: 0 }, ctx), /maior que zero/);
+  s = removeReceivedIncome(s, { id }, ctx);
+  assert.equal(s.receivedIncomes.length, 0);
+  assert.throws(() => removeReceivedIncome(s, { id }, ctx), /não encontrada/);
 });
 
 test('categorias têm cor: padrão, nova automática, edição e documento antigo completa', () => {

@@ -148,6 +148,113 @@ function receivablesSection(state) {
   </section>`;
 }
 
+function receivedIncomesSection(state, filter, query) {
+  const list = (state.receivedIncomes || [])
+    .filter((income) => {
+      if (filter.month !== 'all' && income.date.slice(0, 7) !== filter.month) return false;
+      if (!query) return true;
+      return normalizeText(`${income.description} ${income.date}`).includes(query);
+    })
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  if (list.length === 0) return '';
+  const rows = list.map((income) => `<tr>
+    <td data-label="Data">${esc(formatDateShort(income.date))}</td>
+    <td data-label="Descrição"><strong>${esc(income.description)}</strong></td>
+    <td data-label="Tipo">${chip('Receita recebida', 'green')}</td>
+    <td data-label="Valor" class="num">${esc(formatBRL(income.amountCents))}</td>
+    <td class="cell-actions" data-label="Ações">
+      <div class="row-actions">
+        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="edit-received-income" data-id="${esc(income.id)}" aria-label="Editar receita recebida ${esc(income.description)}" title="Editar receita recebida">${icon('edit', 16)}</button>
+        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-remove-received-income" data-id="${esc(income.id)}" aria-label="Remover receita recebida ${esc(income.description)}" title="Remover receita recebida">${icon('trash', 16)}</button>
+      </div>
+    </td>
+  </tr>`).join('');
+  const total = list.reduce((acc, income) => acc + income.amountCents, 0);
+  return `<section class="section" aria-labelledby="received-incomes-title">
+    ${sectionHead({
+      id: 'received-incomes-title',
+      title: 'Receitas recebidas',
+      subtitle: 'Dinheiro que realmente entrou. Não é receita planejada; entra na sobra real e nas reservas.',
+    })}
+    <div class="card table-card">
+      <div class="table-wrap">
+        <table class="data-table responsive-table" data-testid="received-incomes-table">
+          <thead><tr><th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Tipo</th><th scope="col" class="num">Valor</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <p class="table-note">Total exibido: ${esc(formatBRL(total))}.</p>
+    </div>
+  </section>`;
+}
+
+function transferRows(state, filter) {
+  const goalNames = new Map(state.goals.map((goal) => [goal.id, goal.name]));
+  const assetNames = new Map(state.assets.map((asset) => [asset.id, asset.name]));
+  return (state.events || [])
+    .filter((event) => {
+      if (event.type !== 'contribution' && event.type !== 'withdrawal') return false;
+      if (filter.month !== 'all' && event.month !== filter.month) return false;
+      return true;
+    })
+    .map((event) => {
+      if (event.type === 'contribution') {
+        const parts = (event.allocations || []).map((alloc) => `${goalNames.get(alloc.goalId) || 'Objetivo removido'} ${formatBRL(alloc.amountCents)}`).join(' · ');
+        const kind = event.allocationKind === 'emergency' ? 'Emergência'
+          : event.allocationKind === 'overflow' ? 'Transbordo'
+            : 'Aporte';
+        return {
+          date: event.date,
+          kind,
+          description: `Aporte para ${assetNames.get(event.assetId) || 'investimento removido'}${event.source === 'month-confirmation' ? ' · confirmado no mês' : ''}`,
+          detail: parts,
+          amountCents: -event.amountCents,
+          direction: 'saída',
+        };
+      }
+      return {
+        date: event.date,
+        kind: event.reason === 'goal_overage' ? 'Resgate por orçamento' : event.reason === 'reserve_spend' ? 'Reserva usada' : 'Resgate',
+        description: `Resgate de ${goalNames.get(event.goalId) || 'objetivo removido'}`,
+        detail: assetNames.get(event.assetId) || 'investimento removido',
+        amountCents: event.amountCents,
+        direction: 'entrada',
+      };
+    });
+}
+
+function transfersSection(state, filter) {
+  const list = transferRows(state, filter);
+  if (list.length === 0) return '';
+  const sorted = [...list].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  const rows = sorted.map((item) => `<tr>
+    <td data-label="Data">${esc(formatDateShort(item.date))}</td>
+    <td data-label="Descrição">
+      <div class="cell-main">
+        <strong>${esc(item.description)}</strong>
+        ${item.detail ? `<div class="cell-notes"><span>${esc(item.detail)}</span></div>` : ''}
+      </div>
+    </td>
+    <td data-label="Tipo">${chip(item.kind, item.direction === 'saída' ? 'blue' : 'amber')}<div class="cell-notes"><span>Transferência · não é despesa nem receita</span></div></td>
+    <td data-label="Valor" class="num">${esc(formatBRL(item.amountCents))}</td>
+  </tr>`).join('');
+  return `<section class="section" aria-labelledby="transfers-title">
+    ${sectionHead({
+      id: 'transfers-title',
+      title: 'Transferências de reservas',
+      subtitle: 'Aportes e resgates confirmados. Entram no fluxo de caixa, mas ficam fora do orçamento e das receitas.',
+    })}
+    <div class="card table-card">
+      <div class="table-wrap">
+        <table class="data-table responsive-table" data-testid="transfers-table">
+          <thead><tr><th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Tipo</th><th scope="col" class="num">Valor</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>
+  </section>`;
+}
+
 export function renderEntries(state, ui) {
   const filter = {
     query: '',
@@ -287,5 +394,7 @@ export function renderEntries(state, ui) {
       })}
       ${filterForm}
       ${listHtml}
-    </section>`;
+    </section>
+    ${receivedIncomesSection(state, filter, query)}
+    ${transfersSection(state, filter)}`;
 }

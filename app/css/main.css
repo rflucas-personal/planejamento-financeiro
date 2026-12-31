@@ -619,6 +619,10 @@ code {
 
 .summary-realized-inline strong { color: var(--ink); font-weight: 700; }
 
+.summary-links { display: flex; flex-wrap: wrap; gap: 0 12px; }
+
+.cell-note-line { display: block; font-size: 0.82rem; }
+
 .summary-leftover .summary-value { color: var(--green-strong); }
 
 .summary-leftover.negative {

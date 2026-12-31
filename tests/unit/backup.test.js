@@ -78,7 +78,7 @@ test('documento de backup é validado antes de restaurar', async () => {
 test('dados de demonstração são sintéticos, coerentes e exercitam todas as regras', () => {
   const ctx = makeCtx('2026-08-15T12:00:00.000Z');
   const s = createDemoState(ctx, '2026-08');
-  assert.equal(s.schemaVersion, 1);
+  assert.equal(s.schemaVersion, 2);
   assert.equal(s.cards.length, 1);
   assert.equal(s.debtors.length, 2);
   assert.equal(s.goals.length, 3);

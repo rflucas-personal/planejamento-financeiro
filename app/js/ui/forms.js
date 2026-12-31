@@ -6,21 +6,22 @@ import {
 import {
   addIncome, removeIncome, setBudget, setContribution, addPurchase, addEntry, updateEntry,
   addRecurring, updateRecurring, addCategory, updateCategory, addCard, addDebtor,
-  addRule, settleReceivable,
+  addRule, settleReceivable, addReceivedIncome, updateReceivedIncome, removeReceivedIncome,
 } from '../core/planning.js';
 import {
   addGoal, updateGoal, addAsset, contribute, reallocate, updateAssetBalance, withdrawReserve,
 } from '../core/wealth.js';
+import { confirmMonthMovements } from '../core/allocations.js';
 import {
   createEncryptedBackup, markBackupDone, validateBackupPassword,
 } from '../core/backup.js';
 import {
-  addMonths, isValidMonth, monthDiff, monthLabel, monthWithCapital,
+  addMonths, isValidMonth, monthDiff, monthLabel, monthWithCapital, formatDateShort,
   localDateFromInstant, localMonthFromInstant,
 } from '../core/month.js';
 import { formatBRL, parseAmountToCents, formatAmountInput } from '../core/money.js';
 import { planFor, resolvePlan } from '../core/plan.js';
-import { receivableSummaries, goalSummaries } from '../core/selectors.js';
+import { receivableSummaries, goalSummaries, computeMonth } from '../core/selectors.js';
 import {
   esc, icon, fieldText, fieldSelect, fieldTextarea, fieldCheckbox, options,
   categoryOptions, placeholderOption,
@@ -163,34 +164,36 @@ export function openBudgetsDialog(app) {
 
 export function openContributionsPlanDialog(app) {
   const ui = app.ui;
-  const goals = goalSummaries(app.state, ui.month);
+  const goals = goalSummaries(app.state, ui.month).filter((goal) => goal.mode === 'fixed' || goal.mode === 'manual');
   if (goals.length === 0) {
     app.openDialog({
       title: 'Planejar aportes',
       cancelLabel: 'Fechar',
       submitLabel: null,
-      body: '<p>Nenhum objetivo cadastrado. Crie um objetivo em Reservas para planejar aportes mensais.</p>',
+      body: '<p>Nenhum objetivo de aporte fixo ou manual cadastrado. Objetivos vinculados a orçamentos e a Emergência são calculados automaticamente pelo mês.</p>',
     });
     return;
   }
   app.openDialog({
     title: `Aportes planejados de ${monthWithCapital(ui.month)}`,
-    description: `${planDialogNote(app.state, ui.month)} O aporte planejado só consome a sobra até o que falta para cada meta. Deixe vazio para não planejar.`,
+    description: `${planDialogNote(app.state, ui.month)} O aporte planejado vale para objetivos de aporte fixo/manual. Objetivos vinculados a orçamentos e a Emergência são calculados automaticamente.`,
     submitLabel: 'Salvar aportes',
     body: () => {
       const plan = planFor(app.state, ui.month).contributions || {};
-      const rows = app.state.goals.map((goal) => {
+      const rows = goals.map((goal) => {
         const summary = goalSummaries(app.state, ui.month).find((g) => g.id === goal.id);
-        const reached = Boolean(summary && summary.reached);
-        const hint = goal.targetCents > 0
-          ? (reached ? 'Meta atingida — novos aportes ficam pausados.' : `Falta ${formatBRL(Math.max(goal.targetCents - (summary?.balanceCents || 0), 0))} para a meta.`)
-          : 'Sem meta definida.';
+        const atCap = Boolean(summary && summary.capReached && goal.capCents > 0);
+        const hint = atCap
+          ? 'Teto atingido — novos aportes ficam pausados.'
+          : goal.targetCents > 0
+            ? `Meta: ${formatBRL(goal.targetCents)} (progresso; não limita aportes).`
+            : 'Sem meta definida.';
         return `<div class="budget-field">
           <label for="plan-${esc(goal.id)}">
             <span>${esc(goal.name)}</span>
             <small>${esc(hint)}</small>
           </label>
-          <input id="plan-${esc(goal.id)}" name="plan-${esc(goal.id)}" type="text" inputmode="decimal" placeholder="0,00" value="${esc(plan[goal.id] ? moneyValue(plan[goal.id]) : '')}"${reached ? ' disabled' : ''}>
+          <input id="plan-${esc(goal.id)}" name="plan-${esc(goal.id)}" type="text" inputmode="decimal" placeholder="0,00" value="${esc(plan[goal.id] ? moneyValue(plan[goal.id]) : '')}"${atCap ? ' disabled' : ''}>
         </div>`;
       }).join('');
       return `<div class="budget-grid single-column">${rows}</div>`;
@@ -198,7 +201,7 @@ export function openContributionsPlanDialog(app) {
     onSubmit: (values) => {
       let next = app.state;
       let changed = false;
-      for (const goal of app.state.goals) {
+      for (const goal of goals) {
         const raw = String(values.get(`plan-${goal.id}`) ?? '').trim();
         let amountCents = 0;
         if (raw !== '') {
@@ -215,6 +218,189 @@ export function openContributionsPlanDialog(app) {
       }
       if (changed) app.commit(next, 'Aportes planejados salvos.');
       else app.toast('Nenhuma alteração nos aportes planejados.', 'info');
+    },
+  });
+}
+
+export function openReceivedIncomeDialog(app, editId = null) {
+  const ui = app.ui;
+  const editing = editId ? app.state.receivedIncomes.find((income) => income.id === editId) : null;
+  if (editId && !editing) {
+    app.toast('Receita recebida não encontrada.', 'error');
+    return;
+  }
+  if (editing) {
+    app.openDialog({
+      title: 'Editar receita recebida',
+      submitLabel: 'Salvar receita',
+      body: `<div class="form-grid">
+          ${fieldText('received-income-date', 'Data do recebimento', { value: editing.date, type: 'date', required: true })}
+          ${fieldText('received-income-description', 'Descrição', { value: editing.description, required: true, autofocus: true, placeholder: 'Ex.: Salário' })}
+          ${fieldText('received-income-amount', 'Valor recebido', { value: moneyValue(editing.amountCents), required: true, attrs: 'inputmode="decimal"', placeholder: '0,00' })}
+        </div>`,
+      onSubmit: (values) => {
+        const date = String(values.get('received-income-date') || '');
+        const description = String(values.get('received-income-description') || '');
+        const raw = String(values.get('received-income-amount') || '').trim();
+        const amountCents = parseAmountToCents(raw);
+        if (amountCents === null) throw new Error('Valor inválido. Use, por exemplo, 2.500,00.');
+        const next = updateReceivedIncome(app.state, { id: editing.id, date, description, amountCents }, app.ctx);
+        app.commit(next, 'Receita recebida atualizada.');
+      },
+    });
+    return;
+  }
+  app.openDialog({
+    title: `Receitas recebidas de ${monthWithCapital(ui.month)}`,
+    cancelLabel: 'Fechar',
+    submitLabel: 'Adicionar receita recebida',
+    body: () => {
+      const incomes = app.state.receivedIncomes
+        .filter((income) => income.date.slice(0, 7) === ui.month)
+        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      const list = incomes.length
+        ? incomes.map((income) => `<li class="manage-row">
+            <span><strong>${esc(income.description)}</strong><span class="muted"> · ${esc(formatDateShort(income.date))}</span></span>
+            <div class="row-actions">
+              <strong>${esc(formatBRL(income.amountCents))}</strong>
+              <button type="button" class="btn btn-icon btn-ghost btn-sm" data-dialog-action="edit-received-income" data-id="${esc(income.id)}" aria-label="Editar receita recebida ${esc(income.description)}" title="Editar receita recebida">${icon('edit', 16)}</button>
+              <button type="button" class="btn btn-icon btn-ghost btn-sm" data-dialog-action="remove-received-income" data-id="${esc(income.id)}" aria-label="Remover receita recebida ${esc(income.description)}" title="Remover receita recebida">${icon('trash', 16)}</button>
+            </div>
+          </li>`).join('')
+        : '<li class="muted">Nenhuma receita recebida neste mês.</li>';
+      return `<p class="field-hint">A receita recebida é o dinheiro que realmente entrou no mês. Ela é usada na sobra real, na Emergência e no transbordo para Futura Casa.</p>
+        <ul class="manage-list" data-testid="received-income-list">${list}</ul>
+        <div class="inline-form-grid">
+          ${fieldText('received-income-date', 'Data do recebimento', { value: defaultDateForMonth(app, ui.month), type: 'date', required: true })}
+          ${fieldText('received-income-description', 'Descrição', { placeholder: 'Ex.: Salário', required: true, autofocus: true })}
+          ${fieldText('received-income-amount', 'Valor recebido', { placeholder: '0,00', required: true, attrs: 'inputmode="decimal"' })}
+        </div>`;
+    },
+    onAction: (action, el) => {
+      if (action === 'remove-received-income') {
+        app.commit(removeReceivedIncome(app.state, { id: el.dataset.id }, app.ctx), 'Receita recebida removida.');
+        return 'refresh';
+      }
+      if (action === 'edit-received-income') {
+        openReceivedIncomeDialog(app, el.dataset.id);
+        return undefined;
+      }
+      return undefined;
+    },
+    onSubmit: (values) => {
+      const date = String(values.get('received-income-date') || '');
+      const description = String(values.get('received-income-description') || '');
+      const raw = String(values.get('received-income-amount') || '').trim();
+      if (!raw) throw new Error('Informe o valor recebido.');
+      const amountCents = parseAmountToCents(raw);
+      if (amountCents === null) throw new Error('Valor inválido. Use, por exemplo, 2.500,00.');
+      app.commit(addReceivedIncome(app.state, { date, description, amountCents }, app.ctx), 'Receita recebida adicionada.');
+      return 'keep';
+    },
+  });
+}
+
+export function openConfirmMonthDialog(app) {
+  const ui = app.ui;
+  const month = ui.month;
+  const m = computeMonth(app.state, month);
+  const hasPending = m.goalRows.some((row) => row.pendingContributionCents > 0
+    || row.pendingWithdrawalCents > 0
+    || row.pendingOverflowContributionCents > 0);
+  if (!hasPending) {
+    app.openDialog({
+      title: `Confirmar movimentos de ${monthWithCapital(month)}`,
+      cancelLabel: 'Fechar',
+      submitLabel: null,
+      body: '<p>Nenhum movimento de reserva pendente neste mês. O que já foi confirmado aparece no realizado.</p>',
+    });
+    return;
+  }
+  const hasAssets = app.state.assets.length > 0;
+  const assetOptions = hasAssets
+    ? options(app.state.assets.map((asset) => ({ value: asset.id, label: `${asset.name} · ${formatBRL(asset.balanceCents)}` })), app.state.assets[0].id)
+    : '';
+  const fields = [];
+  for (const row of m.goalRows) {
+    if (row.pendingContributionCents > 0) {
+      const label = row.mode === 'leftover' ? `${row.name} · sobra do mês` : `${row.name} · aporte`;
+      fields.push(fieldText(`confirm-contrib-${row.id}`, label, {
+        value: moneyValue(row.pendingContributionCents),
+        attrs: 'inputmode="decimal"',
+        hint: row.mode === 'leftover' ? 'Sobra real do mês, limitada ao teto.' : 'Pode alterar o valor antes de confirmar.',
+      }));
+    }
+    if (row.pendingOverflowContributionCents > 0) {
+      fields.push(fieldText(`confirm-overflow-${row.id}`, `${row.name} · transbordo da Emergência`, {
+        value: moneyValue(row.pendingOverflowContributionCents),
+        attrs: 'inputmode="decimal"',
+        hint: 'Excedente da Emergência após atingir o teto.',
+      }));
+    }
+    if (row.pendingWithdrawalCents > 0) {
+      fields.push(fieldText(`confirm-withdraw-${row.id}`, `${row.name} · resgate devido`, {
+        value: moneyValue(row.pendingWithdrawalCents),
+        attrs: 'inputmode="decimal"',
+        hint: row.uncoveredCents > 0 ? `Saldo insuficiente: ${formatBRL(row.uncoveredCents)} fica como gasto do salário.` : 'Sai do saldo do objetivo.',
+      }));
+    }
+  }
+  const alert = m.faltaCents > 0
+    ? `<p class="alert alert-error" role="alert">A receita recebida não cobre o plano deste mês: falta ${esc(formatBRL(m.faltaCents))}. A Emergência não recebe sobra enquanto houver falta.</p>`
+    : '';
+  const assetField = hasAssets
+    ? fieldSelect('confirm-asset', 'Investimento de destino dos aportes', assetOptions, { required: true, hint: 'Os aportes entram como transferência, não como despesa.' })
+    : '<p class="field-hint span-2">Nenhum investimento cadastrado. Você pode confirmar apenas resgates; para aportes, cadastre um investimento em Reservas.</p>';
+  app.openDialog({
+    title: `Confirmar movimentos de ${monthWithCapital(month)}`,
+    description: 'Revise e altere os valores dos aportes e resgates do mês. Aportes são transferências para as reservas e não entram como despesa.',
+    submitLabel: 'Confirmar movimentos',
+    body: `<div class="form-grid">
+        ${assetField}
+        ${fields.join('')}
+      </div>
+      ${alert}`,
+    onSubmit: (values) => {
+      const assetId = String(values.get('confirm-asset') || '');
+      const parseOptional = (key) => {
+        const raw = String(values.get(key) ?? '').trim();
+        if (raw === '') return 0;
+        const parsed = parseAmountToCents(raw);
+        if (parsed === null) throw new Error('Valor inválido. Use, por exemplo, 300,00.');
+        if (parsed < 0) throw new Error('O valor não pode ser negativo.');
+        return parsed;
+      };
+      const contributions = [];
+      const withdrawals = [];
+      for (const goal of app.state.goals) {
+        const contrib = parseOptional(`confirm-contrib-${goal.id}`);
+        if (contrib > 0) {
+          if (!assetId) throw new Error('Cadastre um investimento em Reservas antes de confirmar aportes.');
+          contributions.push({
+            goalId: goal.id,
+            assetId,
+            amountCents: contrib,
+            allocationKind: goal.mode === 'leftover' ? 'emergency' : 'plan',
+          });
+        }
+        const overflow = parseOptional(`confirm-overflow-${goal.id}`);
+        if (overflow > 0) {
+          if (!assetId) throw new Error('Cadastre um investimento em Reservas antes de confirmar aportes.');
+          contributions.push({
+            goalId: goal.id,
+            assetId,
+            amountCents: overflow,
+            allocationKind: 'overflow',
+          });
+        }
+        const withdraw = parseOptional(`confirm-withdraw-${goal.id}`);
+        if (withdraw > 0) withdrawals.push({ goalId: goal.id, amountCents: withdraw });
+      }
+      if (contributions.length === 0 && withdrawals.length === 0) {
+        throw new Error('Informe pelo menos um aporte ou resgate para confirmar.');
+      }
+      const next = confirmMonthMovements(app.state, { month, contributions, withdrawals }, app.ctx);
+      app.commit(next, 'Movimentos do mês confirmados.');
     },
   });
 }
@@ -530,29 +716,49 @@ export function openGoalDialog(app, id = null) {
     app.toast('Objetivo não encontrado.', 'error');
     return;
   }
+  const modeOptions = options([
+    { value: 'manual', label: 'Aportes manuais (legado)' },
+    { value: 'fixed', label: 'Aporte fixo mensal' },
+    { value: 'categories', label: 'Orçamento de categorias vinculadas' },
+    { value: 'leftover', label: 'Recebe a sobra do mês' },
+  ], existing?.mode || 'manual');
+  const overflowOptions = placeholderOption('Nenhum transbordo')
+    + options(app.state.goals.filter((goal) => goal.id !== existing?.id).map((goal) => ({ value: goal.id, label: goal.name })), existing?.overflowGoalId || '');
   app.openDialog({
     title: existing ? 'Editar objetivo' : 'Novo objetivo',
-    description: 'A meta é opcional. Quando definida, os aportes param ao atingi-la; o excedente não é retirado automaticamente. Objetivo não é categoria nem orçamento.',
+    description: 'Objetivo não é categoria nem orçamento. O teto limita o saldo; a meta é só progresso e não interrompe aportes.',
     submitLabel: existing ? 'Salvar objetivo' : 'Criar objetivo',
     body: `<div class="form-grid">
         ${fieldText('goal-name', 'Nome do objetivo', { value: existing?.name || '', required: true, autofocus: true, placeholder: 'Ex.: Reserva de emergência' })}
-        ${fieldText('goal-target', 'Meta (opcional)', { value: existing ? moneyValue(existing.targetCents) : '', attrs: 'inputmode="decimal"', placeholder: '0,00', hint: 'Deixe vazio ou zero para objetivo sem meta.' })}
+        ${fieldSelect('goal-mode', 'Forma de acúmulo', modeOptions, { required: true, hint: 'Define como o objetivo recebe e usa orçamentos.' })}
+        ${fieldText('goal-target', 'Meta de progresso (opcional)', { value: existing && existing.targetCents ? moneyValue(existing.targetCents) : '', attrs: 'inputmode="decimal"', placeholder: '0,00', hint: 'Não limita aportes nem resgates; serve para acompanhar o progresso.' })}
+        ${fieldText('goal-cap', 'Teto máximo (opcional)', { value: existing && existing.capCents ? moneyValue(existing.capCents) : '', attrs: 'inputmode="decimal"', placeholder: '0,00', hint: 'Limita o saldo do objetivo. Deixe vazio para não ter teto.' })}
+        ${fieldSelect('goal-overflow', 'Quando atingir o teto, excedente vai para', overflowOptions, { hint: 'Usado pelo objetivo que recebe a sobra do mês.' })}
         ${fieldTextarea('goal-note', 'Observação (opcional)', { value: existing?.note || '', rows: 2, wrapperClass: 'span-2', placeholder: 'Para que serve este objetivo' })}
       </div>`,
     onSubmit: (values) => {
       const name = String(values.get('goal-name') || '');
-      const targetRaw = String(values.get('goal-target') || '').trim();
-      let targetCents = 0;
-      if (targetRaw !== '') {
-        const parsed = parseAmountToCents(targetRaw);
-        if (parsed === null) throw new Error('Meta inválida. Use, por exemplo, 10.000,00.');
-        if (parsed < 0) throw new Error('A meta não pode ser negativa.');
-        targetCents = parsed;
-      }
+      const mode = String(values.get('goal-mode') || 'manual');
+      const parseOptional = (rawValue, label) => {
+        const raw = String(rawValue || '').trim();
+        if (raw === '') return 0;
+        const parsed = parseAmountToCents(raw);
+        if (parsed === null) throw new Error(`${label} inválida. Use, por exemplo, 10.000,00.`);
+        if (parsed < 0) throw new Error(`${label} não pode ser negativa.`);
+        return parsed;
+      };
+      const targetCents = parseOptional(values.get('goal-target'), 'Meta');
+      const capRaw = String(values.get('goal-cap') || '').trim();
+      // Legado: objetivo manual sem teto explícito usa a meta como teto, como antes.
+      const capCents = capRaw === ''
+        ? (mode === 'manual' ? targetCents : 0)
+        : parseOptional(capRaw, 'Teto');
+      const overflowGoalId = String(values.get('goal-overflow') || '') || null;
       const note = String(values.get('goal-note') || '');
+      const payload = { name, targetCents, capCents, mode, overflowGoalId, note };
       const next = existing
-        ? updateGoal(app.state, { id: existing.id, name, targetCents, note }, app.ctx)
-        : addGoal(app.state, { name, targetCents, note }, app.ctx);
+        ? updateGoal(app.state, { id: existing.id, ...payload }, app.ctx)
+        : addGoal(app.state, payload, app.ctx);
       app.commit(next, existing ? 'Objetivo atualizado.' : 'Objetivo criado.');
     },
   });
@@ -606,7 +812,7 @@ export function openContributeDialog(app, preset = {}) {
   const assetOptions = options(st.assets.map((a) => ({ value: a.id, label: `${a.name} · ${formatBRL(a.balanceCents)}` })), defaultAssetId);
   let autofocused = false;
   const goalFields = summaries.map((goal) => {
-    const reached = goal.reached;
+    const reached = Boolean(goal.capReached);
     const hint = reached
       ? 'Meta atingida — aportes pausados.'
       : goal.targetCents > 0
@@ -828,6 +1034,8 @@ export function openCategoryDialog(app, id = null) {
     return;
   }
   const initialColor = existing ? categoryColor(existing, app.state.categories.indexOf(existing)) : nextCategoryColor(app.state.categories);
+  const goalOptions = placeholderOption('Sem objetivo')
+    + options(app.state.goals.map((goal) => ({ value: goal.id, label: goal.name })), existing?.goalId || '');
   app.openDialog({
     title: existing ? 'Editar categoria' : 'Nova categoria',
     submitLabel: existing ? 'Salvar categoria' : 'Criar categoria',
@@ -839,14 +1047,16 @@ export function openCategoryDialog(app, id = null) {
           <input id="category-color" name="category-color" type="color" value="${esc(initialColor)}">
           <p class="field-hint">Marcador visual usado nas tabelas onde a categoria aparece.</p>
         </div>
+        ${fieldSelect('category-goal', 'Objetivo/Reserva', goalOptions, { required: false, hint: 'Usado para agrupar orçamentos e calcular aportes e resgates automáticos.' })}
       </div>`,
     onSubmit: (values) => {
       const name = String(values.get('category-name') || '');
       const group = String(values.get('category-group') || 'Outros');
       const color = String(values.get('category-color') || '');
+      const goalId = String(values.get('category-goal') || '') || null;
       const next = existing
-        ? updateCategory(app.state, { id: existing.id, name, group, color }, app.ctx)
-        : addCategory(app.state, { name, group, color }, app.ctx);
+        ? updateCategory(app.state, { id: existing.id, name, group, color, goalId }, app.ctx)
+        : addCategory(app.state, { name, group, color, goalId }, app.ctx);
       app.commit(next, existing ? 'Categoria atualizada.' : 'Categoria criada.');
     },
   });

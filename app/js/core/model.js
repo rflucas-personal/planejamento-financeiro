@@ -1,6 +1,7 @@
 // Modelo do documento e validação estrutural. Puro e sem relógio.
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+export const GOAL_MODES = ['manual', 'fixed', 'categories', 'leftover'];
 export const PAYMENT_METHODS = ['card', 'debit', 'pix', 'cash'];
 export const METHOD_LABELS = {
   card: 'Cartão de crédito',
@@ -58,7 +59,7 @@ export function createEmptyState(now = '1970-01-01T00:00:00.000Z') {
       lastBackupAt: null,
       forecastMonths: 6,
     },
-    categories: clone(DEFAULT_CATEGORIES),
+    categories: clone(DEFAULT_CATEGORIES).map((category) => ({ ...category, goalId: null })),
     cards: [],
     debtors: [],
     rules: [],
@@ -66,6 +67,7 @@ export function createEmptyState(now = '1970-01-01T00:00:00.000Z') {
     recurring: [],
     purchases: [],
     entries: [],
+    receivedIncomes: [],
     receivables: [],
     goals: [],
     assets: [],
@@ -111,12 +113,14 @@ export function validateStateDoc(input) {
     return { ok: false, errors: ['O arquivo não contém um documento válido.'], state: null };
   }
   const data = clone(input);
-  if (data.schemaVersion !== SCHEMA_VERSION) {
+  const migrating = data.schemaVersion === 1;
+  if (![1, SCHEMA_VERSION].includes(data.schemaVersion)) {
     errors.push(`Versão de dados não suportada (${String(data.schemaVersion ?? 'ausente')}).`);
   }
+  if (migrating && !Array.isArray(data.receivedIncomes)) data.receivedIncomes = [];
   const arrayFields = [
     'categories', 'cards', 'debtors', 'rules', 'recurring', 'purchases', 'entries',
-    'receivables', 'goals', 'assets', 'positions', 'events', 'importBatches',
+    'receivedIncomes', 'receivables', 'goals', 'assets', 'positions', 'events', 'importBatches',
   ];
   for (const field of arrayFields) {
     if (!Array.isArray(data[field])) errors.push(`Campo "${field}" ausente ou inválido.`);
@@ -189,7 +193,31 @@ export function validateStateDoc(input) {
 
   if (errors.length) return { ok: false, errors, state: null };
 
-  // Categorias antigas podem não ter cor: completa com a paleta sem alterar ids.
+  data.goals = data.goals.map((goal) => {
+    const targetCents = Number.isSafeInteger(goal.targetCents) && goal.targetCents >= 0 ? goal.targetCents : 0;
+    const mode = GOAL_MODES.includes(goal.mode) ? goal.mode : 'manual';
+    const capCents = Number.isSafeInteger(goal.capCents) && goal.capCents >= 0
+      ? goal.capCents
+      : (migrating || mode === 'manual' ? targetCents : 0);
+    return {
+      ...goal,
+      name: typeof goal.name === 'string' ? goal.name : 'Objetivo',
+      targetCents,
+      capCents,
+      mode,
+      overflowGoalId: typeof goal.overflowGoalId === 'string' ? goal.overflowGoalId : null,
+      note: typeof goal.note === 'string' ? goal.note : '',
+    };
+  });
+  const goalIds = new Set(data.goals.map((goal) => goal.id));
+  data.goals = data.goals.map((goal) => ({
+    ...goal,
+    overflowGoalId: goal.overflowGoalId && goal.overflowGoalId !== goal.id && goalIds.has(goal.overflowGoalId)
+      ? goal.overflowGoalId
+      : null,
+  }));
+
+  // Categorias antigas podem não ter cor ou vínculo com objetivo.
   const usedColors = new Set();
   data.categories = data.categories.map((category, index) => {
     let color = normalizeCategoryColor(category.color);
@@ -198,8 +226,22 @@ export function validateStateDoc(input) {
         || CATEGORY_COLORS[index % CATEGORY_COLORS.length];
     }
     usedColors.add(color);
-    return { ...category, color };
+    return {
+      ...category,
+      color,
+      goalId: typeof category.goalId === 'string' && goalIds.has(category.goalId) ? category.goalId : null,
+    };
   });
+
+  data.receivedIncomes = data.receivedIncomes.map((income) => ({
+    ...income,
+    date: typeof income.date === 'string' ? income.date : '',
+    description: typeof income.description === 'string' ? income.description : '',
+    amountCents: Number.isSafeInteger(income.amountCents) ? income.amountCents : 0,
+    createdAt: typeof income.createdAt === 'string' ? income.createdAt : data.meta.createdAt,
+    updatedAt: typeof income.updatedAt === 'string' ? income.updatedAt : data.meta.updatedAt,
+  }));
+  data.schemaVersion = SCHEMA_VERSION;
 
   return { ok: true, errors: [], state: data };
 }

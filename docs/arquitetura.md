@@ -12,8 +12,9 @@ app/
       month.js          YYYY-MM, datas, navegação de meses
       model.js          estado inicial, normalização, IDs, validação de backup
       plan.js           plano efetivo por mês, herança e materialização do plano próprio
-      planning.js       planos, categorias, cartões, regras, parcelas, recorrentes, lançamentos, recebíveis
+      planning.js       planos, categorias, cartões, regras, parcelas, recorrentes, lançamentos, receitas recebidas, recebíveis
       wealth.js         objetivos, ativos, posições, aportes, rendimentos, realocações, uso de reserva
+      allocations.js    alocações por reserva, sobra real, Emergência/transbordo e confirmação de transferências
       selectors.js      visões derivadas: mês, categoria, fatura, próximos meses, metas
       import.js         CSV canônico, validação, pré-visualização, classificação e commit
       backup.js         envelope de backup, criptografia AES-GCM/PBKDF2, validação
@@ -37,7 +38,7 @@ app/
 
 ## Modelo de estado
 
-Documento JSON versionado (`schemaVersion: 1`) com `settings`, `categories`, `cards`, `debtors`, `rules`, `plans`, `recurring`, `purchases`, `entries`, `receivables`, `goals`, `assets`, `positions`, `events`, `importBatches` e `meta`. O schema está implementado em `app/js/core/model.js`; mudanças exigem migração testada e ADR.
+Documento JSON versionado (`schemaVersion: 2`) com `settings`, `categories`, `cards`, `debtors`, `rules`, `plans`, `recurring`, `purchases`, `entries`, `receivedIncomes`, `receivables`, `goals`, `assets`, `positions`, `events`, `importBatches` e `meta`. O schema está implementado em `app/js/core/model.js`; a validação migra documentos v1 automaticamente (objetivos viram `manual` com teto = meta, categorias ganham `goalId: null` e receitas recebidas começam vazias). Mudanças exigem migração testada e ADR (ver [ADR 0012](decisoes/0012-orcamentos-vinculados-a-reservas-e-receitas-recebidas.md)).
 
 `plans` guarda apenas planos próprios (meses editados). A ausência de um mês significa herdar o último plano próprio anterior; a regra fica em `app/js/core/plan.js` (ver [ADR 0010](decisoes/0010-plano-mensal-herdado-ate-edicao.md)).
 

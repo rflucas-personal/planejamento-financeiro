@@ -100,6 +100,15 @@ export function dateInMonth(month, day = 1) {
   return date;
 }
 
+export function lastDayOfMonth(month) {
+  const { year, month: m } = monthParts(month);
+  return new Date(Date.UTC(year, m, 0)).getUTCDate();
+}
+
+export function endOfMonthDate(month) {
+  return dateInMonth(month, lastDayOfMonth(month));
+}
+
 export function formatDateShort(date) {
   if (!isValidDate(date)) return '—';
   const day = Number(date.slice(8, 10));

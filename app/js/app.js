@@ -14,7 +14,7 @@ import { decryptBackup } from './core/backup.js';
 import { importCsv } from './core/import.js';
 import {
   removeEntry, removePurchase, removeRecurring, setRecurringActive,
-  removeCategory, removeCard, removeDebtor, removeRule,
+  removeCategory, removeCard, removeDebtor, removeRule, removeReceivedIncome,
 } from './core/planning.js';
 import { removeGoal, removeAsset } from './core/wealth.js';
 import { computeMonth } from './core/selectors.js';
@@ -30,6 +30,7 @@ import {
   openGoalDialog, openAssetDialog, openContributeDialog, openReallocateDialog,
   openUpdateBalanceDialog, openWithdrawDialog, openExportBackupDialog,
   openCategoryDialog, openCardDialog, openDebtorDialog, openRuleDialog,
+  openReceivedIncomeDialog, openConfirmMonthDialog,
 } from './ui/forms.js';
 import { esc, formatBRL, paintCategoryColors } from './ui/components.js';
 
@@ -598,6 +599,29 @@ async function handleAction(action, el) {
       break;
     case 'open-income':
       openIncomeDialog(app);
+      break;
+    case 'open-received-incomes':
+      openReceivedIncomeDialog(app);
+      break;
+    case 'edit-received-income':
+      openReceivedIncomeDialog(app, id);
+      break;
+    case 'ask-remove-received-income': {
+      const income = app.state.receivedIncomes.find((item) => item.id === id);
+      if (!income) break;
+      confirmAction(app, {
+        title: 'Remover receita recebida',
+        message: `Remover “${income.description}” de ${formatBRL(income.amountCents)}? Ela deixa de contar na sobra real do mês.`,
+        confirmLabel: 'Remover receita',
+        danger: true,
+        onConfirm: () => {
+          commit(removeReceivedIncome(app.state, { id }, ctx), 'Receita recebida removida.');
+        },
+      });
+      break;
+    }
+    case 'confirm-month-movements':
+      openConfirmMonthDialog(app);
       break;
     case 'open-budgets':
       openBudgetsDialog(app);

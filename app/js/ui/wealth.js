@@ -86,7 +86,14 @@ function eventsList(state) {
   </div>`;
 }
 
-function goalsSection(goals) {
+function goalRuleText(mode) {
+  if (mode === 'categories') return 'Orçamento vinculado: o que não for gasto vira aporte; excesso sai desta reserva.';
+  if (mode === 'leftover') return 'Recebe toda a sobra do mês até o teto; depois o excedente transborda.';
+  if (mode === 'fixed') return 'Aporte fixo mensal planejado. A meta é só progresso e não limita o saldo.';
+  return 'Aportes planejados manualmente (legado). A meta limita o teto quando não há teto explícito.';
+}
+
+function goalsSection(goals, m) {
   if (goals.length === 0) {
     return emptyState({
       title: 'Nenhum objetivo criado',
@@ -94,30 +101,57 @@ function goalsSection(goals) {
       actions: `<button type="button" class="btn btn-primary btn-sm" data-action="open-new-goal">${icon('plus', 16)} Criar objetivo</button>`,
     });
   }
+  const rowsById = new Map((m?.goalRows || []).map((row) => [row.id, row]));
   const cards = goals.map((goal) => {
-    const hasTarget = goal.targetCents > 0;
-    const percent = hasTarget ? Math.min(Math.round((goal.balanceCents / goal.targetCents) * 100), 100) : 0;
-    const planned = goal.plannedRawCents > 0
-      ? (goal.plannedEffectiveCents < goal.plannedRawCents
-        ? `Aporte planejado no mês: ${formatBRL(goal.plannedEffectiveCents)} (de ${formatBRL(goal.plannedRawCents)}, limitado à meta).`
-        : `Aporte planejado no mês: ${formatBRL(goal.plannedEffectiveCents)}.`)
-      : 'Sem aporte planejado neste mês.';
+    const row = rowsById.get(goal.id);
+    const capCents = Number.isSafeInteger(goal.capCents) ? goal.capCents : (goal.targetCents || 0);
+    const targetCents = goal.targetCents || 0;
+    const referenceCents = targetCents > 0 ? targetCents : capCents;
+    const hasReference = referenceCents > 0;
+    const percent = hasReference ? Math.min(Math.round((goal.balanceCents / referenceCents) * 100), 100) : 0;
+    const capReached = capCents > 0 && goal.balanceCents >= capCents;
+    const legacyMeta = goal.mode === 'manual' && capCents > 0 && targetCents === capCents;
+    let planned;
+    if (goal.mode === 'categories') {
+      planned = `Orçamento vinculado no mês: ${formatBRL(row ? row.plannedBudgetCents : 0)} · Gasto real: ${formatBRL(row ? row.actualSpentCents : 0)}.`;
+    } else if (goal.mode === 'leftover') {
+      planned = `Sobra planejada do mês: ${formatBRL(m ? m.plannedEmergencyCents : 0)}.`;
+    } else if (goal.plannedRawCents > 0) {
+      planned = goal.plannedEffectiveCents < goal.plannedRawCents
+        ? `Aporte planejado no mês: ${formatBRL(goal.plannedEffectiveCents)} (de ${formatBRL(goal.plannedRawCents)}, limitado ao teto).`
+        : `Aporte planejado no mês: ${formatBRL(goal.plannedEffectiveCents)}.`;
+    } else {
+      planned = 'Sem aporte planejado neste mês.';
+    }
+    const pending = [];
+    if (row) {
+      if (row.pendingContributionCents > 0) pending.push(`Aporte pendente: ${formatBRL(row.pendingContributionCents)}.`);
+      if (row.pendingOverflowContributionCents > 0) pending.push(`Transbordo pendente: ${formatBRL(row.pendingOverflowContributionCents)}.`);
+      if (row.pendingWithdrawalCents > 0) pending.push(`Resgate pendente: ${formatBRL(row.pendingWithdrawalCents)}.`);
+      if (row.uncoveredCents > 0) pending.push(`Descoberto: ${formatBRL(row.uncoveredCents)} (gasto do salário).`);
+      if (row.confirmedContributionCents > 0) pending.push(`Confirmado no mês: ${formatBRL(row.confirmedContributionCents)}.`);
+    }
     return `<article class="card goal-card" data-testid="goal-card">
       <div class="goal-card-head">
         <div>
           <h3>${esc(goal.name)}</h3>
           ${goal.note ? `<p class="help">${esc(goal.note)}</p>` : ''}
         </div>
-        ${goal.reached ? chip('Meta atingida', 'green') : ''}
+        ${capReached && !legacyMeta ? chip('Teto atingido', 'amber') : goal.reached ? chip('Meta atingida', 'green') : ''}
       </div>
       <p class="goal-balance">${esc(formatBRL(goal.balanceCents))}</p>
-      ${hasTarget
-        ? `<progress class="budget-progress" max="100" value="${percent}" aria-label="Progresso de ${esc(goal.name)}: ${percent}% da meta de ${esc(formatBRL(goal.targetCents))}"></progress>
-          <p class="help">${goal.reached
-            ? `Meta de ${formatBRL(goal.targetCents)} atingida. Novos aportes planejados ficam pausados.`
-            : `Faltam ${formatBRL(goal.missingCents)} para a meta de ${formatBRL(goal.targetCents)}.`}</p>`
-        : '<p class="help">Sem meta definida. Todo aporte é permitido.</p>'}
+      ${hasReference
+        ? `<progress class="budget-progress" max="100" value="${percent}" aria-label="Progresso de ${esc(goal.name)}: ${percent}% de ${esc(formatBRL(referenceCents))}"></progress>
+          <p class="help">${capReached && !legacyMeta
+            ? `Teto de ${formatBRL(capCents)} atingido.${goal.overflowGoalId ? ' O excedente segue para o objetivo de transbordo.' : ''}`
+            : (targetCents > 0 && goal.balanceCents >= targetCents
+              ? `Meta de ${formatBRL(targetCents)} atingida.${capCents > 0 ? ' Novos aportes planejados ficam pausados.' : ' Continua recebendo.'}`
+              : `Faltam ${formatBRL(Math.max(referenceCents - goal.balanceCents, 0))} para ${targetCents > 0 ? 'a meta' : 'o teto'} de ${formatBRL(referenceCents)}.`)}</p>`
+        : '<p class="help">Sem meta ou teto definidos. Todo aporte é permitido.</p>'}
+      <p class="help">${esc(goalRuleText(goal.mode))}</p>
+      ${row && row.linkedCategories.length ? `<p class="help">Categorias: ${esc(row.linkedCategories.map((c) => c.name).join(', '))}.</p>` : ''}
       <p class="help">${esc(planned)}</p>
+      ${pending.length ? `<p class="help">${esc(pending.join(' '))}</p>` : ''}
       <div class="card-actions">
         <button type="button" class="btn btn-sm btn-primary" data-action="open-contribute" data-goal-id="${esc(goal.id)}">Aportar</button>
         <button type="button" class="btn btn-sm" data-action="open-withdraw" data-goal-id="${esc(goal.id)}">Resgatar</button>
@@ -178,7 +212,7 @@ export function renderWealth(state, ui) {
     eyebrow: 'Reservas',
     title: 'Reservas e investimentos',
     subtitle: 'Objetivos ficam separados do orçamento. O saldo dos investimentos é atualizado manualmente; rendimento e realocação entre posições são proporcionais e virtuais.',
-    actions: `${monthNav(ui)}<button type="button" class="btn btn-primary" data-action="open-contribute">${icon('plus', 18)} Aportar</button>`,
+    actions: `<div class="row-actions">${monthNav(ui)}<button type="button" class="btn btn-sm" data-action="confirm-month-movements">Confirmar movimentos</button><button type="button" class="btn btn-primary" data-action="open-contribute">${icon('plus', 18)} Aportar</button></div>`,
   });
 
   return `${head}
@@ -202,7 +236,7 @@ export function renderWealth(state, ui) {
         <div class="summary-cell">
           <p class="summary-label">Aportes planejados</p>
           <p class="summary-value">${esc(formatBRL(m.effectiveContributionsCents))}</p>
-          <p class="summary-note">${monthShortLabel(ui.month)} · limitado ao que falta para cada meta</p>
+          <p class="summary-note">${monthShortLabel(ui.month)} · limitado ao teto de cada objetivo</p>
           <button type="button" class="link-btn" data-action="open-contributions-plan">Planejar aportes</button>
         </div>
       </div>
@@ -212,10 +246,10 @@ export function renderWealth(state, ui) {
       ${sectionHead({
         id: 'goals-title',
         title: 'Objetivos e reservas',
-        subtitle: 'Cada objetivo tem um saldo virtual distribuído entre investimentos. A meta interrompe os aportes, mas não retira excedente automaticamente.',
+        subtitle: 'Cada objetivo tem um saldo virtual distribuído entre investimentos e pode receber orçamentos vinculados ou a sobra do mês.',
         action: `<button type="button" class="btn btn-sm" data-action="open-new-goal">${icon('plus', 16)} Novo objetivo</button>`,
       })}
-      ${goalsSection(goals)}
+      ${goalsSection(goals, m)}
     </section>
 
     <section class="section" aria-labelledby="assets-title">

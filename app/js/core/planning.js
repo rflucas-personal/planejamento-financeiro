@@ -67,8 +67,10 @@ export function addCategory(state, params, rawCtx) {
   const hasColorInput = params?.color !== undefined && params?.color !== null && String(params.color).trim() !== '';
   const color = hasColorInput ? normalizeCategoryColor(params.color) : nextCategoryColor(state.categories);
   if (!color) throw new Error('Cor inválida. Use o formato hexadecimal, por exemplo #1f5c4a.');
+  const goalId = params?.goalId ? String(params.goalId) : null;
+  if (goalId && !state.goals.some((g) => g.id === goalId)) throw new Error('Objetivo da categoria não encontrado.');
   const next = clone(state);
-  next.categories.push({ id: ctx.newId('cat'), name, group, color });
+  next.categories.push({ id: ctx.newId('cat'), name, group, color, goalId });
   return touch(next, ctx);
 }
 
@@ -85,9 +87,15 @@ export function updateCategory(state, params, rawCtx) {
   const hasColorInput = params?.color !== undefined && params?.color !== null && String(params.color).trim() !== '';
   const color = hasColorInput ? normalizeCategoryColor(params.color) : categoryColor(category, next.categories.indexOf(category));
   if (!color) throw new Error('Cor inválida. Use o formato hexadecimal, por exemplo #1f5c4a.');
+  let goalId = category.goalId || null;
+  if (params?.goalId !== undefined) {
+    goalId = params.goalId ? String(params.goalId) : null;
+    if (goalId && !next.goals.some((g) => g.id === goalId)) throw new Error('Objetivo da categoria não encontrado.');
+  }
   category.name = name;
   category.group = group;
   category.color = color;
+  category.goalId = goalId;
   return touch(next, ctx);
 }
 
@@ -716,6 +724,54 @@ export function settleReceivable(state, params, rawCtx) {
     amountCents: rec.amountCents,
     createdAt: ctx.now,
   });
+  return touch(next, ctx);
+}
+
+// ------------------------------------------------------- receitas recebidas
+
+function validateReceivedIncomeParams(params) {
+  const date = assertDate(params?.date, 'Data da receita');
+  const description = requireText(params?.description, 'Descrição da receita', 100);
+  const amountCents = params?.amountCents;
+  assertInt(amountCents, 'Valor da receita recebida');
+  if (amountCents <= 0) throw new Error('O valor da receita recebida deve ser maior que zero.');
+  return { date, description, amountCents };
+}
+
+export function addReceivedIncome(state, params, rawCtx) {
+  const ctx = checkCtx(rawCtx);
+  const next = clone(state);
+  const normalized = validateReceivedIncomeParams(params);
+  next.receivedIncomes.push({
+    id: ctx.newId('income'),
+    ...normalized,
+    createdAt: ctx.now,
+    updatedAt: ctx.now,
+  });
+  return touch(next, ctx);
+}
+
+export function updateReceivedIncome(state, params, rawCtx) {
+  const ctx = checkCtx(rawCtx);
+  const idx = state.receivedIncomes.findIndex((income) => income.id === params?.id);
+  if (idx === -1) throw new Error('Receita recebida não encontrada.');
+  const next = clone(state);
+  const normalized = validateReceivedIncomeParams(params);
+  const income = next.receivedIncomes[idx];
+  income.date = normalized.date;
+  income.description = normalized.description;
+  income.amountCents = normalized.amountCents;
+  income.updatedAt = ctx.now;
+  return touch(next, ctx);
+}
+
+export function removeReceivedIncome(state, params, rawCtx) {
+  const ctx = checkCtx(rawCtx);
+  if (!state.receivedIncomes.some((income) => income.id === params?.id)) {
+    throw new Error('Receita recebida não encontrada.');
+  }
+  const next = clone(state);
+  next.receivedIncomes = next.receivedIncomes.filter((income) => income.id !== params.id);
   return touch(next, ctx);
 }
 

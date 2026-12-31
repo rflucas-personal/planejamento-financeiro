@@ -7,7 +7,11 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 | Termo | Significado |
 |---|---|
 | **Mês de competência** | Mês `YYYY-MM` ao qual a despesa pertence no orçamento. Cartão: mês de vencimento da fatura. Débito/PIX/dinheiro: mês da data. |
-| **Plano do mês** | Receitas planejadas, orçamentos por categoria e aportes planejados por objetivo. |
+| **Plano do mês** | Receitas planejadas, orçamentos por categoria (agrupados por reserva) e aportes fixos/manuais planejados por objetivo. |
+| **Receita recebida** | Dinheiro que efetivamente entrou no mês (data, descrição, valor). Não é receita planejada; entra na sobra real e nas reservas. |
+| **Transferência** | Aporte ou resgate entre a conta e um investimento. Entra no fluxo de caixa do mês, mas não é despesa nem receita. |
+| **Reserva vinculada a orçamento** | Objetivo cujo plano mensal é a soma dos orçamentos das categorias vinculadas; o que não for gasto vira aporte e o excesso vira resgate. |
+| **Objetivo de sobra** | Objetivo que recebe toda a sobra real do mês até o teto e transborda o excedente para outro objetivo. |
 | **Categoria** | Classificação da despesa, com um grupo de exibição (ex.: Moradia, Alimentação) e uma cor hexadecimal opcional para o marcador visual nas tabelas. Documentos antigos sem cor recebem cores da paleta ao serem validados. |
 | **Orçamento** | Teto de gasto do salário em uma categoria naquele mês. Recorrentes e parcelas previstas ocupam esse teto; não são somados por cima. |
 | **Compra parcelada** | Compra única no cartão com cronograma de parcelas mensais a partir da primeira fatura. |
@@ -37,7 +41,7 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 - **Editou, virou base:** a primeira edição de receitas, orçamentos ou aportes em um mês materializa uma cópia completa do plano herdado em `plans[mês]` e aplica a alteração; os meses anteriores não mudam e os seguintes passam a herdar esse novo plano. Zerar um valor herdado também conta como edição e é propagado para os seguintes. Definir zero em um mês sem plano anterior e sem valor herdado não cria plano próprio.
 - O seletor do mês informa a origem (`planSourceMonth`) e se o plano é herdado (`planInherited`).
 - **Sobra planejada** = receitas planejadas − soma dos orçamentos − aportes planejados efetivos.
-- **Sobra realizada** (leitura) = receitas planejadas − gastos domésticos financiados pelo salário − aportes realizados. Não desconta gastos pagos por reserva nem reembolsáveis; é uma comparação com a renda planejada, não uma receita realizada.
+- **Sobra realizada** = receita recebida + resgates disponíveis + resgates pendentes − gastos domésticos pagos pelo salário − aportes não-destino confirmados/pendentes. Não desconta Emergência/transbordo (destino da sobra) nem reembolsáveis.
 - Um aporte planejado é limitado ao que falta para a meta: `efetivo = min(planejado, max(meta − saldoAtual, 0))`. Se o objetivo não tem meta (`targetCents = 0`), o valor planejado vale inteiro. Ao atingir a meta, o aporte deixa de consumir a sobra e não há retirada automática de excedente.
 - **Consumo do orçamento** de uma categoria no mês = soma da parte financiada pelo salário dos lançamentos reais domésticos (incluindo estornos negativos). A parte paga por reserva não consome orçamento.
 - **Gasto total na categoria** = parte do salário + parte da reserva. Serve para leitura, não para o teto mensal.
@@ -69,6 +73,32 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 - Cria um recebível em aberto pelo valor integral. A baixa é integral (`settled = true`); não há recebimento parcial.
 - Um recebível quitado não é receita. Excluir o lançamento ou alterar valor, devedor ou a marcação de reembolsável de um recebível quitado é bloqueado; é preciso desfazer a baixa antes. Editar campos não financeiros (descrição, categoria, data) continua permitido e mantém o recebível quitado.
 - A fatura do mês mostra total, parte doméstica e parte reembolsável. O total da fatura inclui as duas partes.
+
+## Reservas vinculadas a orçamentos e sobra real
+
+Cada objetivo tem `mode`:
+
+- `fixed` / `manual`: recebe aporte planejado do mês (`plans[mes].contributions[goalId]`), limitado ao `capCents` quando houver; `targetCents` é meta de progresso e não interrompe aportes quando `capCents = 0`.
+- `categories`: o plano mensal é a soma dos orçamentos das categorias com `category.goalId = goal.id`. O gasto real líquido nessas categorias é comparado ao plano: `planejado − gasto` positivo vira aporte (limitado ao espaço até `capCents`); negativo vira resgate até o saldo do objetivo; o que exceder o saldo fica descoberto e é pago pelo salário, sem tocar outras reservas.
+- `leftover`: recebe a sobra do mês (`receita recebida + resgates disponíveis − gastos domésticos pagos pelo salário − aportes não-destino confirmados/pendentes`), limitada ao `capCents`; o excedente vai para `overflowGoalId` quando definido. O objetivo `leftover` não usa `plans.contributions`.
+
+Regras específicas do fluxo planejado:
+
+- **Capital de Giro** (`categories`, teto 10 mil): orçamentos do dia a dia; aporte é o orçamento do grupo menos o gasto real; excesso sai do saldo do CG; sem saldo, o restante é descoberto do salário.
+- **Viagem** (`categories`, sem teto): orçamento mensal de R$ 4.000; gastos reais da categoria Viagem reduzem o aporte na mesma proporção; excesso vira resgate da reserva Viagem.
+- **Aposentadoria Bia** (`fixed`, sem teto): aporte fixo mensal planejado.
+- **Futura Casa** (`fixed`, `targetCents` 300 mil): meta é só progresso; continua recebendo além da meta, inclusive transbordo da Emergência.
+- **Reserva de Emergência** (`leftover`, teto 50 mil, transbordo para Futura Casa): recebe toda a sobra real do mês; sem receita recebida ou com receita insuficiente, a Emergência recebe zero e o mês mostra a falta, sem cortar automaticamente os outros objetivos.
+
+`computeAllocations` calcula por objetivo: orçamento planejado, gasto real, aporte/resgate devido, confirmado, pendente, coberto/descoberto, saldo, teto e meta. A sobra planejada continua sendo `receitas planejadas − orçamentos − aportes fixos/manuais efetivos`.
+
+### Receitas recebidas e confirmação de movimentos
+
+- `receivedIncomes[]` guarda `{id, date, description, amountCents}`; a competência é o mês da data. Receita recebida não é receita planejada e não altera o plano.
+- `confirmMonthMovements` registra transferências reais do mês: contribuições (`events` tipo `contribution`, com `allocationKind`: `plan`, `emergency` ou `overflow`) e resgates (`events` tipo `withdrawal`, motivo `goal_overage`). Os valores sugeridos podem ser alterados antes de confirmar.
+- Aportes/resgates confirmados atualizam saldo e posições dos investimentos; não criam despesa nem categoria de orçamento.
+- Rodar a confirmação novamente calcula apenas o que está pendente; diferenças entre devido e confirmado ficam visíveis.
+- `realizedLeftoverCents` usa a receita recebida e os gastos reais, descontando aportes não-destino confirmados/pendentes e somando resgates disponíveis; não usa receita planejada.
 
 ## Edição de lançamentos
 

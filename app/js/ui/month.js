@@ -16,8 +16,9 @@ function progressBar({ label, value, max = 100, over = false, text = '' }) {
 function budgetTable(rows) {
   const groups = new Map();
   for (const row of rows) {
-    if (!groups.has(row.group)) groups.set(row.group, []);
-    groups.get(row.group).push(row);
+    const group = row.goalName || 'Sem objetivo';
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(row);
   }
   let body = '';
   for (const [group, groupRows] of groups) {
@@ -68,6 +69,75 @@ function budgetTable(rows) {
       </table>
     </div>
     <p class="table-note">Realizado mostra só a parte paga pelo salário. O que a reserva cobriu aparece como anotação e não consome o orçamento. Previsto são parcelas e recorrências ainda não lançadas.</p>
+  </div>`;
+}
+
+function goalModeLabel(row) {
+  if (row.mode === 'categories') return 'Orçamento vinculado';
+  if (row.mode === 'fixed') return 'Aporte fixo mensal';
+  if (row.mode === 'leftover') return 'Recebe a sobra do mês';
+  return 'Aportes manuais';
+}
+
+function allocationsTable(goalRows, m) {
+  const rows = goalRows.map((row) => {
+    const hasTarget = row.targetCents > 0;
+    const percent = hasTarget ? Math.min(Math.round((row.balanceCents / row.targetCents) * 100), 100) : 0;
+    const progress = hasTarget
+      ? `${progressBar({ label: `Progresso de ${row.name}`, value: percent, text: `${percent}% da meta` })}<div class="cell-notes"><span>${percent}% de ${esc(formatBRL(row.targetCents))}</span></div>`
+      : row.capCents > 0
+        ? `<div class="cell-notes"><span>Teto ${esc(formatBRL(row.capCents))}</span></div>`
+        : '<div class="cell-notes"><span>Sem teto</span></div>';
+    let plannedCell = '—';
+    let actualCell = '—';
+    if (row.mode === 'categories') {
+      plannedCell = `Orçamento ${esc(formatBRL(row.plannedBudgetCents))}`;
+      actualCell = `Gasto ${esc(formatBRL(row.actualSpentCents))}`;
+    } else if (row.mode === 'fixed' || row.mode === 'manual') {
+      plannedCell = `Aporte ${esc(formatBRL(row.plannedContributionCents))}`;
+      actualCell = `Confirmado ${esc(formatBRL(row.confirmedContributionCents))}`;
+    } else if (row.mode === 'leftover') {
+      plannedCell = `Sobra ${esc(formatBRL(m.plannedEmergencyCents))}`;
+      actualCell = `Sobra gerada ${esc(formatBRL(m.realizedLeftoverCents))}`;
+    }
+    const pending = [];
+    if (row.pendingContributionCents > 0) pending.push(`Aporte ${formatBRL(row.pendingContributionCents)}`);
+    if (row.pendingOverflowContributionCents > 0) pending.push(`Transbordo ${formatBRL(row.pendingOverflowContributionCents)}`);
+    if (row.pendingWithdrawalCents > 0) pending.push(`Resgate ${formatBRL(row.pendingWithdrawalCents)}`);
+    if (row.uncoveredCents > 0) pending.push(`Descoberto ${formatBRL(row.uncoveredCents)}`);
+    const pendingCell = pending.length
+      ? pending.map((item) => `<span class="cell-note-line">${esc(item)}</span>`).join('')
+      : '<span class="muted">—</span>';
+    const badges = [];
+    if (row.capReached && row.capCents > 0) badges.push(chip('Teto atingido', 'amber'));
+    else if (row.reached) badges.push(chip('Meta atingida', 'green'));
+    return `<tr data-testid="goal-row-${esc(row.id)}">
+      <td data-label="Reserva">
+        <div class="cell-main">
+          <strong>${esc(row.name)}</strong>
+          ${badges.length ? `<div>${badges.join(' ')}</div>` : ''}
+          <div class="cell-notes"><span>${esc(goalModeLabel(row))}${row.linkedCategories.length ? ` · ${row.linkedCategories.length} categoria(s)` : ''}</span></div>
+        </div>
+      </td>
+      <td data-label="Saldo" class="num">
+        <div class="cell-main"><strong>${esc(formatBRL(row.balanceCents))}</strong>${progress}</div>
+      </td>
+      <td data-label="Planejado" class="num">${esc(plannedCell)}</td>
+      <td data-label="Realizado" class="num">${esc(actualCell)}</td>
+      <td data-label="Pendente">${pendingCell}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="card table-card" data-testid="allocations-section">
+    <div class="table-wrap">
+      <table class="data-table responsive-table">
+        <thead><tr>
+          <th scope="col">Reserva</th><th scope="col" class="num">Saldo</th><th scope="col" class="num">Planejado</th>
+          <th scope="col" class="num">Realizado</th><th scope="col">Pendente</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <p class="table-note">Aportes são transferências: entram no fluxo de caixa, mas não são despesa nem receita. ${m.faltaCents > 0 ? `Receita recebida insuficiente: falta ${esc(formatBRL(m.faltaCents))}.` : 'Sobra real após os compromissos segue para Emergência e, depois do teto, para Futura Casa.'}</p>
   </div>`;
 }
 
@@ -225,7 +295,11 @@ export function renderMonth(state, ui) {
           <p class="summary-label">Receita planejada</p>
           <p class="summary-value">${esc(formatBRL(m.incomeTotalCents))}</p>
           <p class="summary-note">${m.incomes.length ? `${m.incomes.length} linha(s) de receita` : 'Nenhuma receita planejada'}</p>
-          <button type="button" class="link-btn" data-action="open-income">Gerenciar receitas</button>
+          <p class="summary-realized-inline" data-testid="summary-received-income">Recebida: <strong>${esc(formatBRL(m.receivedIncomeTotalCents))}</strong></p>
+          <div class="summary-links">
+            <button type="button" class="link-btn" data-action="open-income">Gerenciar receitas</button>
+            <button type="button" class="link-btn" data-action="open-received-incomes">Receitas recebidas</button>
+          </div>
         </div>
         <div class="summary-cell">
           <p class="summary-label">Orçamentos</p>
@@ -259,8 +333,19 @@ export function renderMonth(state, ui) {
       <p class="summary-forecast">${esc(forecastNote)}</p>
     </section>
 
+    <section class="section" aria-labelledby="allocations-title">
+      ${sectionHead({
+        id: 'allocations-title',
+        title: 'Reservas e alocações do mês',
+        subtitle: 'Cada orçamento pertence a uma reserva. Aportes e transbordos são calculados pelo planejado e pelo realizado.',
+        action: '<button type="button" class="btn btn-sm btn-primary" data-action="confirm-month-movements">Confirmar movimentos do mês</button>',
+      })}
+      ${m.faltaCents > 0 ? `<p class="alert alert-error" role="alert" data-testid="month-shortfall">A receita recebida não cobre o plano deste mês: falta ${esc(formatBRL(m.faltaCents))}. A Emergência não recebe sobra enquanto houver falta.</p>` : ''}
+      ${allocationsTable(m.goalRows, m)}
+    </section>
+
     <section class="section" aria-labelledby="budgets-title">
-      ${sectionHead({ id: 'budgets-title', title: 'Orçamentos', subtitle: 'Teto por categoria neste mês, com realizado do salário e previsão de compromissos.', action: budgetsAction })}
+      ${sectionHead({ id: 'budgets-title', title: 'Orçamentos', subtitle: 'Teto por categoria neste mês, com realizado do salário e previsão de compromissos; agrupados por reserva.', action: budgetsAction })}
       ${budgetsHtml}
     </section>
 

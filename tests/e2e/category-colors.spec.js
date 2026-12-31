@@ -57,6 +57,16 @@ test('resumo do mês mostra totais planejados e realizados', async ({ page }) =>
   await page.locator('#dialog-cancel').click();
   await expect(page.locator('#app-dialog')).toBeHidden();
 
+  await page.getByRole('button', { name: 'Receitas recebidas' }).click();
+  await expect(page.locator('#dialog-title')).toContainText('Receitas recebidas de Agosto de 2026');
+  await page.locator('#received-income-date').fill('2026-08-05');
+  await page.locator('#received-income-description').fill('Salário recebido');
+  await page.locator('#received-income-amount').fill('5.000,00');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('[data-testid="received-income-list"]')).toContainText('Salário recebido');
+  await page.locator('#dialog-cancel').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+
   await page.getByRole('button', { name: 'Definir orçamentos' }).first().click();
   await page.locator('#budget-cat-mercado').fill('1.000,00');
   await page.locator('#dialog-submit').click();
