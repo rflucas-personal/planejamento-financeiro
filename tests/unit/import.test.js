@@ -1,0 +1,290 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeCtx } from './helpers.js';
+import { createEmptyState } from '../../app/js/core/model.js';
+import { addCard, addDebtor, addRule, addPurchase } from '../../app/js/core/planning.js';
+import { previewImport, importCsv, parseCsv } from '../../app/js/core/import.js';
+import { collectForecast, computeMonth, receivableSummaries } from '../../app/js/core/selectors.js';
+
+function baseState() {
+  const ctx = makeCtx();
+  let s = createEmptyState(ctx.now());
+  s = addCard(s, { name: 'Cartão Teste' }, ctx);
+  s = addDebtor(s, { name: 'Devedor Teste' }, ctx);
+  s = addRule(s, { pattern: 'mercado', categoryId: 'cat-mercado' }, ctx);
+  s = addRule(s, { pattern: 'mercado bom', categoryId: 'cat-restaurantes' }, ctx);
+  return { s, ctx, cardId: s.cards[0].id, debtorId: s.debtors[0].id };
+}
+
+test('parser CSV aceita BOM, aspas, vírgula, ponto e vírgula e datas', () => {
+  const parsed = parseCsv('\uFEFFdata;descricao;valor_centavos\r\n2026-08-01;"Loja; Exemplo";-1234\r\n');
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.records[0].fields, ['data', 'descricao', 'valor_centavos']);
+  assert.deepEqual(parsed.records[1].fields, ['2026-08-01', 'Loja; Exemplo', '-1234']);
+  assert.equal(parsed.records[1].line, 2);
+  const quoted = parseCsv('data,descricao,valor_centavos\n2026-08-01,"Loja ""Especial""",-100\n');
+  assert.equal(quoted.records[1].fields[1], 'Loja "Especial"');
+  assert.equal(parseCsv('').ok, false);
+  assert.equal(parseCsv('data,descricao\n"sem fim,-10').ok, false);
+  assert.equal(parseCsv('\uFEFF').ok, false);
+});
+
+test('fatura de cartão: classificação por regra mais longa, parcelamento e sinal', () => {
+  let { s, ctx, cardId } = baseState();
+  const csv = [
+    'data,descricao,valor_centavos,parcela,parcelas',
+    '2026-07-03,Mercado Bom Exemplo,-10000,,',
+    '12/07/2026,Loja Exemplo 02/06,-9990,2,6',
+    '2026-07-08,Estorno Loja Exemplo,4500,,',
+  ].join('\n');
+  const preview = previewImport(s, {
+    kind: 'card', text: csv, fileName: 'fatura-teste.csv', month: '2026-08', cardId,
+  }, ctx);
+  assert.equal(preview.ok, true, preview.errors.join('; '));
+  assert.equal(preview.summary.newCount, 3);
+  assert.equal(preview.summary.duplicateCount, 0);
+  assert.equal(preview.summary.totalCents, 15490);
+  assert.equal(preview.rows[0].status, 'new');
+  const next = preview.nextState;
+  assert.ok(next);
+  assert.equal(next.entries.length, 3);
+  assert.equal(next.purchases.length, 1);
+  assert.equal(next.purchases[0].installmentCount, 6);
+  assert.equal(next.purchases[0].firstInvoiceMonth, '2026-07');
+  assert.equal(next.purchases[0].forecastFromMonth, '2026-09');
+  assert.deepEqual(next.purchases[0].installmentAmounts, [9990, 9990, 9990, 9990, 9990, 9990]);
+  const find = (desc) => next.entries.find((e) => e.description === desc);
+  assert.equal(find('Mercado Bom Exemplo').categoryId, 'cat-restaurantes');
+  assert.equal(find('Mercado Bom Exemplo').amountCents, 10000);
+  assert.equal(find('Mercado Bom Exemplo').competenceMonth, '2026-08');
+  assert.equal(find('Estorno Loja Exemplo').amountCents, -4500);
+  const parcela = find('Loja Exemplo 02/06');
+  assert.equal(parcela.purchaseId, next.purchases[0].id);
+  assert.equal(parcela.installmentNumber, 2);
+  assert.equal(parcela.installmentTotal, 6);
+  assert.equal(parcela.amountCents, 9990);
+  assert.equal(parcela.competenceMonth, '2026-08');
+  assert.equal(next.importBatches.length, 1);
+  assert.equal(next.importBatches[0].rowCount, 3);
+  assert.equal(next.importBatches[0].totalCents, 15490);
+  assert.equal(next.importBatches[0].fileName, 'fatura-teste.csv');
+  assert.equal(next.importBatches[0].fingerprints.length, 3);
+
+  // Parcela 2 já foi lançada; previsão começa na 3, em setembro.
+  assert.equal(collectForecast(next, '2026-08').length, 0);
+  assert.equal(collectForecast(next, '2026-09').length, 1);
+  assert.equal(collectForecast(next, '2026-09')[0].installmentNumber, 3);
+  assert.equal(collectForecast(next, '2026-12')[0].installmentNumber, 6);
+  assert.equal(collectForecast(next, '2027-01').length, 0);
+  const m = computeMonth(next, '2026-08');
+  assert.equal(m.entries.length, 3);
+  assert.equal(m.cardInvoices[0].totalCents, 15490);
+
+  // Reimportar o mesmo arquivo não duplica nada.
+  const again = previewImport(next, {
+    kind: 'card', text: csv, month: '2026-08', cardId,
+  }, ctx);
+  assert.equal(again.ok, true);
+  assert.equal(again.summary.newCount, 0);
+  assert.equal(again.summary.duplicateCount, 3);
+  assert.equal(again.rows.every((r) => r.status === 'duplicate'), true);
+  assert.equal(again.nextState.entries.length, 3);
+  assert.equal(again.nextState.importBatches.length, 1);
+  const committed = importCsv(next, { kind: 'card', text: csv, month: '2026-08', cardId }, ctx);
+  assert.equal(committed.state.entries.length, 3);
+});
+
+test('override de categoria e reembolsável é aplicado na pré-visualização', () => {
+  let { s, ctx, cardId, debtorId } = baseState();
+  const csv = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-02,Loja Qualquer,-5000,,\n';
+  const preview = previewImport(s, {
+    kind: 'card', text: csv, month: '2026-08', cardId,
+    overrides: { 2: { categoryId: 'cat-lazer', reimbursable: true, debtorId } },
+  }, ctx);
+  assert.equal(preview.ok, true, preview.errors.join('; '));
+  const next = preview.nextState;
+  assert.equal(next.entries[0].categoryId, 'cat-lazer');
+  assert.equal(next.entries[0].reimbursable, true);
+  assert.equal(next.entries[0].debtorId, debtorId);
+  assert.equal(next.receivables.length, 1);
+  assert.equal(next.receivables[0].amountCents, 5000);
+  assert.equal(computeMonth(next, '2026-08').salarySpentTotalCents, 0);
+  assert.equal(computeMonth(next, '2026-08').reimbursableTotalCents, 5000);
+  assert.equal(receivableSummaries(next)[0].debtorName, 'Devedor Teste');
+
+  const bad = previewImport(s, {
+    kind: 'card', text: csv, month: '2026-08', cardId,
+    overrides: { 2: { reimbursable: true } },
+  }, ctx);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.rows[0].status, 'error');
+  assert.match(bad.rows[0].reason, /devedor/i);
+  assert.equal(bad.nextState, null);
+});
+
+test('linhas idênticas no mesmo arquivo recebem ordinais e não colidem', () => {
+  let { s, ctx, cardId } = baseState();
+  const csv = [
+    'data,descricao,valor_centavos,parcela,parcelas',
+    '2026-08-01,Café Exemplo,-1500,,',
+    '2026-08-01,Café Exemplo,-1500,,',
+  ].join('\n');
+  const preview = previewImport(s, { kind: 'card', text: csv, month: '2026-08', cardId }, ctx);
+  assert.equal(preview.ok, true);
+  assert.equal(preview.summary.newCount, 2);
+  assert.equal(preview.nextState.entries.length, 2);
+  assert.notEqual(preview.nextState.entries[0].id, preview.nextState.entries[1].id);
+  assert.equal(preview.nextState.importBatches[0].fingerprints.length, 2);
+  assert.notEqual(preview.nextState.importBatches[0].fingerprints[0], preview.nextState.importBatches[0].fingerprints[1]);
+  const again = previewImport(preview.nextState, { kind: 'card', text: csv, month: '2026-08', cardId }, ctx);
+  assert.equal(again.summary.newCount, 0);
+  assert.equal(again.summary.duplicateCount, 2);
+});
+
+test('importação de faturas seguintes vincula a parcela à compra existente', () => {
+  let { s, ctx, cardId } = baseState();
+  const csv1 = 'data,descricao,valor_centavos,parcela,parcelas\n2026-07-15,Loja Exemplo 02/04,-5000,2,4\n';
+  const p1 = previewImport(s, { kind: 'card', text: csv1, month: '2026-08', cardId }, ctx);
+  assert.equal(p1.ok, true);
+  let state = p1.nextState;
+  assert.equal(state.purchases.length, 1);
+  assert.equal(state.purchases[0].firstInvoiceMonth, '2026-07');
+  assert.equal(state.purchases[0].forecastFromMonth, '2026-09');
+  assert.equal(collectForecast(state, '2026-07').length, 0);
+  assert.equal(collectForecast(state, '2026-08').length, 0);
+  assert.equal(collectForecast(state, '2026-09')[0].installmentNumber, 3);
+  assert.equal(collectForecast(state, '2026-10')[0].installmentNumber, 4);
+
+  const csv2 = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-15,Loja Exemplo 03/04,-5000,3,4\n';
+  const p2 = previewImport(state, { kind: 'card', text: csv2, month: '2026-09', cardId }, ctx);
+  assert.equal(p2.ok, true, p2.errors.join('; '));
+  state = p2.nextState;
+  assert.equal(state.purchases.length, 1);
+  assert.equal(state.entries.length, 2);
+  const second = state.entries.find((e) => e.installmentNumber === 3);
+  assert.equal(second.purchaseId, state.purchases[0].id);
+  assert.match(p2.rows[0].action, /Vincula à compra/);
+  assert.equal(collectForecast(state, '2026-09').length, 0);
+  assert.equal(collectForecast(state, '2026-10').length, 1);
+  assert.equal(collectForecast(state, '2026-10')[0].installmentNumber, 4);
+
+  const p2again = previewImport(state, { kind: 'card', text: csv2, month: '2026-09', cardId }, ctx);
+  assert.equal(p2again.summary.duplicateCount, 1);
+  assert.equal(p2again.summary.newCount, 0);
+});
+
+test('importação vincula parcela a uma compra manual existente', () => {
+  let { s, ctx, cardId } = baseState();
+  s = addPurchase(s, {
+    description: 'Loja Manual', totalCents: 20000, installmentCount: 4,
+    firstInvoiceMonth: '2026-07', cardId, categoryId: 'cat-casa',
+  }, ctx);
+  const manualId = s.purchases[0].id;
+  const csv = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-15,Loja Manual 03/04,-5000,3,4\n';
+  const preview = previewImport(s, { kind: 'card', text: csv, month: '2026-09', cardId }, ctx);
+  assert.equal(preview.ok, true, preview.errors.join('; '));
+  assert.equal(preview.nextState.purchases.length, 1);
+  assert.equal(preview.nextState.entries[0].purchaseId, manualId);
+  assert.equal(preview.nextState.entries[0].installmentNumber, 3);
+  assert.equal(collectForecast(preview.nextState, '2026-09').length, 0);
+  assert.equal(collectForecast(preview.nextState, '2026-10').length, 1);
+});
+
+test('débito/PIX/dinheiro usa o mês da data, regra ou categoria padrão e sinais', () => {
+  let { s, ctx } = baseState();
+  s = addRule(s, { pattern: 'padaria', categoryId: 'cat-restaurantes' }, ctx);
+  const csv = [
+    'data,descricao,valor_centavos,forma',
+    '05/08/2026,Padaria Exemplo,-2450,pix',
+    '2026-08-06,Táxi Exemplo,-3800,dinheiro',
+    '2026-08-07,Devolução Exemplo,500,debito',
+  ].join('\n');
+  const preview = previewImport(s, {
+    kind: 'cash', text: csv, defaultCategoryId: 'cat-outros',
+  }, ctx);
+  assert.equal(preview.ok, true, preview.errors.join('; '));
+  assert.equal(preview.summary.newCount, 3);
+  assert.equal(preview.summary.totalCents, 5750);
+  const next = preview.nextState;
+  const padaria = next.entries.find((e) => e.description === 'Padaria Exemplo');
+  assert.equal(padaria.categoryId, 'cat-restaurantes');
+  assert.equal(padaria.method, 'pix');
+  assert.equal(padaria.competenceMonth, '2026-08');
+  assert.equal(padaria.amountCents, 2450);
+  const taxi = next.entries.find((e) => e.description === 'Táxi Exemplo');
+  assert.equal(taxi.method, 'cash');
+  assert.equal(taxi.categoryId, 'cat-outros');
+  const devolucao = next.entries.find((e) => e.description === 'Devolução Exemplo');
+  assert.equal(devolucao.method, 'debit');
+  assert.equal(devolucao.amountCents, -500);
+  assert.equal(next.purchases.length, 0);
+  assert.equal(next.importBatches[0].kind, 'cash');
+  assert.equal(next.importBatches[0].month, null);
+  assert.equal(computeMonth(next, '2026-08').entries.length, 3);
+  const again = previewImport(next, { kind: 'cash', text: csv, defaultCategoryId: 'cat-outros' }, ctx);
+  assert.equal(again.summary.newCount, 0);
+  assert.equal(again.summary.duplicateCount, 3);
+});
+
+test('erros de formato bloqueiam a importação inteira e são localizados por linha', () => {
+  let { s, ctx, cardId } = baseState();
+  const csv = [
+    'data,descricao,valor_centavos,parcela,parcelas',
+    '2026-08-01,Linha válida,-1000,,',
+    '2026-13-40,Data inválida,-2000,,',
+    '2026-08-03,Valor decimal,-12.50,,',
+    '2026-08-04,Coluna faltando',
+    '2026-08-05,Parcela sozinha,-3000,2,',
+    '2026-08-06,Total parcelas inválido,-3000,1,99',
+    '2026-08-07,Estorno parcelado,3000,1,4',
+  ].join('\n');
+  const preview = previewImport(s, { kind: 'card', text: csv, month: '2026-08', cardId }, ctx);
+  assert.equal(preview.ok, false);
+  assert.equal(preview.nextState, null);
+  assert.equal(preview.summary.errorCount, 6);
+  assert.equal(preview.rows.filter((r) => r.status === 'error').length, 6);
+  assert.equal(preview.rows[1].status, 'error');
+  assert.match(preview.rows[1].reason, /Data inválida/);
+  assert.match(preview.rows[2].reason, /inteiros/);
+  assert.match(preview.rows[3].reason, /Número de colunas/);
+  assert.match(preview.rows[4].reason, /juntas/);
+  assert.match(preview.rows[5].reason, /entre 1 e 60/);
+  assert.match(preview.rows[6].reason, /não pode ter marcador/);
+  assert.throws(() => importCsv(s, { kind: 'card', text: csv, month: '2026-08', cardId }, ctx), /impedem/);
+});
+
+test('cabeçalho, cartão, mês, forma e linha vazia são validados', () => {
+  let { s, ctx, cardId } = baseState();
+  const noHeader = previewImport(s, { kind: 'card', text: 'data,descricao\n2026-08-01,X\n', month: '2026-08', cardId }, ctx);
+  assert.equal(noHeader.ok, false);
+  assert.match(noHeader.errors[0], /obrigatórias/);
+  const noCard = previewImport(s, { kind: 'card', text: 'data,descricao,valor_centavos\n2026-08-01,X,-100\n', month: '2026-08' }, ctx);
+  assert.equal(noCard.ok, false);
+  assert.match(noCard.errors[0], /cartão/);
+  const noMonth = previewImport(s, { kind: 'card', text: 'data,descricao,valor_centavos\n2026-08-01,X,-100\n', cardId }, ctx);
+  assert.equal(noMonth.ok, false);
+  assert.match(noMonth.errors[0], /mês de vencimento/);
+  const onlyHeader = previewImport(s, { kind: 'card', text: 'data,descricao,valor_centavos\n', month: '2026-08', cardId }, ctx);
+  assert.equal(onlyHeader.ok, false);
+  assert.match(onlyHeader.errors[0], /não tem lançamentos/);
+  const emptyText = previewImport(s, { kind: 'card', text: '   ', month: '2026-08', cardId }, ctx);
+  assert.equal(emptyText.ok, false);
+  const badForm = previewImport(s, {
+    kind: 'cash', text: 'data,descricao,valor_centavos,forma\n2026-08-01,X,-100,boleto\n',
+  }, ctx);
+  assert.equal(badForm.ok, false);
+  assert.match(badForm.rows[0].reason, /Forma inválida/);
+  const cashParcela = previewImport(s, {
+    kind: 'cash', text: 'data,descricao,valor_centavos,forma,parcela,parcelas\n2026-08-01,X,-100,pix,1,3\n',
+  }, ctx);
+  assert.equal(cashParcela.ok, false);
+  assert.match(cashParcela.rows[0].reason, /só se aplica a faturas de cartão/);
+  const zero = previewImport(s, { kind: 'card', text: 'data,descricao,valor_centavos\n2026-08-01,X,0\n', month: '2026-08', cardId }, ctx);
+  assert.equal(zero.ok, false);
+  assert.match(zero.rows[0].reason, /zero/);
+  const quotedComma = previewImport(s, {
+    kind: 'card', text: 'data;descricao;valor_centavos\n2026-08-01;"Loja; Exemplo";-1000\n', month: '2026-08', cardId,
+  }, ctx);
+  assert.equal(quotedComma.ok, true);
+  assert.equal(quotedComma.rows[0].description, 'Loja; Exemplo');
+});

@@ -1,0 +1,294 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeCtx } from './helpers.js';
+import { createEmptyState } from '../../app/js/core/model.js';
+import {
+  addIncome, removeIncome, setBudget, setContribution, addCard, addDebtor,
+  addRule, addCategory, removeCategory, removeCard, addRecurring, setRecurringActive,
+  removeRecurring, addPurchase, addEntry, removeEntry, settleReceivable, removePurchase, matchRule,
+} from '../../app/js/core/planning.js';
+import { addGoal, addAsset, contribute, goalBalance } from '../../app/js/core/wealth.js';
+import { computeMonth, collectForecast } from '../../app/js/core/selectors.js';
+
+function withCardAndDebtor() {
+  const ctx = makeCtx();
+  let s = createEmptyState(ctx.now());
+  s = addCard(s, { name: 'Cartão Teste', closingDay: 28, dueDay: 5 }, ctx);
+  s = addDebtor(s, { name: 'Devedor Teste' }, ctx);
+  return { s, ctx, cardId: s.cards[0].id, debtorId: s.debtors[0].id };
+}
+
+test('plano do mês: receitas, orçamentos, aportes limitados à meta e sobra', () => {
+  const ctx = makeCtx();
+  let s = createEmptyState(ctx.now());
+  s = addIncome(s, { month: '2026-08', label: 'Salário', amountCents: 500000 }, ctx);
+  s = addIncome(s, { month: '2026-08', label: 'Extra', amountCents: 50000 }, ctx);
+  s = setBudget(s, { month: '2026-08', categoryId: 'cat-moradia', amountCents: 150000 }, ctx);
+  s = setBudget(s, { month: '2026-08', categoryId: 'cat-mercado', amountCents: 80000 }, ctx);
+  s = addGoal(s, { name: 'Reserva', targetCents: 100000 }, ctx);
+  const goalId = s.goals[0].id;
+  s = addAsset(s, { name: 'CDB', type: 'CDB', balanceCents: 0 }, ctx);
+  const assetId = s.assets[0].id;
+  s = contribute(s, { assetId, date: '2026-08-02', allocations: [{ goalId, amountCents: 40000 }] }, ctx);
+  s = setContribution(s, { month: '2026-08', goalId, amountCents: 30000 }, ctx);
+
+  let m = computeMonth(s, '2026-08');
+  assert.equal(m.incomeTotalCents, 550000);
+  assert.equal(m.budgetsTotalCents, 230000);
+  assert.equal(m.effectiveContributionsCents, 30000);
+  assert.equal(m.plannedLeftoverCents, 290000);
+  assert.equal(m.contributionRows[0].plannedEffectiveCents, 30000);
+
+  // Aporta o que faltava para a meta; o aporte planejado deixa de consumir a sobra.
+  s = contribute(s, { assetId, date: '2026-08-03', allocations: [{ goalId, amountCents: 60000 }] }, ctx);
+  m = computeMonth(s, '2026-08');
+  assert.equal(goalBalance(s, goalId), 100000);
+  assert.equal(m.effectiveContributionsCents, 0);
+  assert.equal(m.plannedLeftoverCents, 320000);
+  assert.equal(m.contributionRows[0].plannedRawCents, 30000);
+  assert.equal(m.contributionRows[0].reached, true);
+  assert.throws(
+    () => contribute(s, { assetId, date: '2026-08-04', allocations: [{ goalId, amountCents: 1 }] }, ctx),
+    /já foi atingida/,
+  );
+
+  // Zerar orçamento remove a chave; remover receita.
+  s = setBudget(s, { month: '2026-08', categoryId: 'cat-mercado', amountCents: 0 }, ctx);
+  s = removeIncome(s, { month: '2026-08', id: s.plans['2026-08'].incomes[0].id }, ctx);
+  m = computeMonth(s, '2026-08');
+  assert.equal(m.budgetsTotalCents, 150000);
+  assert.equal(m.incomeTotalCents, 50000);
+  assert.equal(s.plans['2026-08'].budgets['cat-mercado'], undefined);
+  assert.throws(() => addIncome(s, { month: '2026-08', label: 'X', amountCents: 0 }, ctx), /maior que zero/);
+  assert.throws(() => setBudget(s, { month: '2026-08', categoryId: 'nao-existe', amountCents: 10 }, ctx), /Categoria/);
+});
+
+test('compra parcelada gera cronograma e a parcela real baixa a previsão', () => {
+  let { s, ctx, cardId } = withCardAndDebtor();
+  s = addPurchase(s, {
+    description: 'Notebook Teste', totalCents: 100000, installmentCount: 3,
+    firstInvoiceMonth: '2026-09', cardId, categoryId: 'cat-casa',
+  }, ctx);
+  const purchaseId = s.purchases[0].id;
+  assert.deepEqual(s.purchases[0].installmentAmounts, [33334, 33333, 33333]);
+  assert.equal(s.purchases[0].totalCents, 100000);
+  assert.equal(collectForecast(s, '2026-09').length, 1);
+  assert.equal(collectForecast(s, '2026-09')[0].amountCents, 33334);
+  assert.equal(collectForecast(s, '2026-10')[0].amountCents, 33333);
+  assert.equal(collectForecast(s, '2026-11')[0].amountCents, 33333);
+  assert.equal(collectForecast(s, '2026-12').length, 0);
+  assert.equal(collectForecast(s, '2026-08').length, 0);
+
+  s = addEntry(s, {
+    date: '2026-09-10', description: 'Notebook Teste', amountCents: 33333, method: 'card',
+    cardId, invoiceMonth: '2026-10', categoryId: 'cat-casa',
+    purchaseId, installmentNumber: 2,
+  }, ctx);
+  assert.equal(collectForecast(s, '2026-10').length, 0);
+  assert.equal(collectForecast(s, '2026-09').length, 1);
+  assert.equal(collectForecast(s, '2026-11').length, 1);
+  assert.equal(computeMonth(s, '2026-10').entries.length, 1);
+  assert.equal(computeMonth(s, '2026-09').entries.length, 0);
+
+  assert.throws(() => addEntry(s, {
+    date: '2026-10-10', description: 'Notebook Teste', amountCents: 33333, method: 'card',
+    cardId, invoiceMonth: '2026-10', categoryId: 'cat-casa', purchaseId, installmentNumber: 2,
+  }, ctx), /já está vinculada/);
+  assert.throws(() => addEntry(s, {
+    date: '2026-09-10', description: 'Notebook Teste', amountCents: 33333, method: 'card',
+    cardId, invoiceMonth: '2026-09', categoryId: 'cat-casa', purchaseId, installmentNumber: 3,
+  }, ctx), /vence na fatura de novembro de 2026/);
+  assert.throws(() => removePurchase(s, { id: purchaseId }, ctx), /parcelas lançadas/);
+});
+
+test('recorrência ocupa o mês, some com lançamento vinculado e respeita pausa e término', () => {
+  let { s, ctx } = withCardAndDebtor();
+  s = addRecurring(s, {
+    description: 'Aluguel Teste', amountCents: 150000, categoryId: 'cat-moradia',
+    method: 'pix', day: 5, startMonth: '2026-09', endMonth: '2026-10',
+  }, ctx);
+  const recurringId = s.recurring[0].id;
+  assert.equal(collectForecast(s, '2026-08').length, 0);
+  assert.equal(collectForecast(s, '2026-09')[0].recurringId, recurringId);
+  assert.equal(collectForecast(s, '2026-10').length, 1);
+  assert.equal(collectForecast(s, '2026-11').length, 0);
+
+  s = addEntry(s, {
+    date: '2026-09-05', description: 'Aluguel Teste', amountCents: 152000, method: 'pix',
+    categoryId: 'cat-moradia', recurringId,
+  }, ctx);
+  assert.equal(collectForecast(s, '2026-09').length, 0);
+  assert.equal(collectForecast(s, '2026-10').length, 1);
+  assert.throws(() => addEntry(s, {
+    date: '2026-09-06', description: 'Aluguel Teste', amountCents: 100, method: 'pix',
+    categoryId: 'cat-moradia', recurringId,
+  }, ctx), /Já existe um lançamento vinculado/);
+
+  s = setRecurringActive(s, { id: recurringId, active: false }, ctx);
+  assert.equal(collectForecast(s, '2026-10').length, 0);
+  s = setRecurringActive(s, { id: recurringId, active: true }, ctx);
+  assert.equal(collectForecast(s, '2026-10').length, 1);
+  s = removeRecurring(s, { id: recurringId }, ctx);
+  assert.equal(s.recurring.length, 0);
+  assert.equal(s.entries[0].recurringId, undefined);
+  assert.equal(collectForecast(s, '2026-10').length, 0);
+});
+
+test('competência: cartão entra no mês da fatura; débito/PIX entram no mês da data', () => {
+  let { s, ctx, cardId } = withCardAndDebtor();
+  s = addEntry(s, {
+    date: '2026-08-30', description: 'Compra cartão', amountCents: 10000, method: 'card',
+    cardId, invoiceMonth: '2026-10', categoryId: 'cat-casa',
+  }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-30', description: 'Compra pix', amountCents: 2500, method: 'pix',
+    categoryId: 'cat-mercado',
+  }, ctx);
+  assert.equal(computeMonth(s, '2026-08').entries.length, 1);
+  assert.equal(computeMonth(s, '2026-08').entries[0].description, 'Compra pix');
+  assert.equal(computeMonth(s, '2026-10').entries.length, 1);
+  assert.equal(computeMonth(s, '2026-10').entries[0].description, 'Compra cartão');
+  assert.equal(computeMonth(s, '2026-09').entries.length, 0);
+  assert.throws(() => addEntry(s, {
+    date: '2026-08-30', description: 'Sem fatura', amountCents: 10000, method: 'card',
+    cardId, categoryId: 'cat-casa',
+  }, ctx), /mês de vencimento/);
+});
+
+test('reserva usada em gasto: limite pelo saldo, restante pelo salário e estorno ao excluir', () => {
+  let { s, ctx, cardId } = withCardAndDebtor();
+  s = addGoal(s, { name: 'Gatas', targetCents: 0 }, ctx);
+  const goalId = s.goals[0].id;
+  s = addAsset(s, { name: 'CDB', type: 'CDB', balanceCents: 0 }, ctx);
+  const assetId = s.assets[0].id;
+  s = contribute(s, { assetId, date: '2026-08-01', allocations: [{ goalId, amountCents: 5000 }] }, ctx);
+  s = setBudget(s, { month: '2026-08', categoryId: 'cat-gatas', amountCents: 10000 }, ctx);
+
+  s = addEntry(s, {
+    date: '2026-08-12', description: 'Consulta', amountCents: 16000, method: 'pix',
+    categoryId: 'cat-gatas', reserveUses: [{ goalId, amountCents: 12000 }],
+  }, ctx);
+  const entry = s.entries[0];
+  assert.deepEqual(entry.reserveUses, [{ goalId, amountCents: 5000 }]);
+  assert.equal(goalBalance(s, goalId), 0);
+  assert.equal(s.assets.find((a) => a.id === assetId).balanceCents, 0);
+  assert.equal(s.positions.length, 0);
+  let m = computeMonth(s, '2026-08');
+  assert.equal(m.reserveSpentTotalCents, 5000);
+  assert.equal(m.salarySpentTotalCents, 11000);
+  assert.equal(m.budgetRows[0].salarySpentCents, 11000);
+  assert.equal(m.budgetRows[0].reserveSpentCents, 5000);
+  assert.equal(m.budgetRows[0].remainingCents, -1000);
+  assert.equal(m.budgetRows[0].overBudget, true);
+  assert.equal(m.budgetRows[0].excessCents, 1000);
+  assert.equal(m.budgetRows[0].totalSpentCents, 16000);
+  assert.equal(s.events.filter((e) => e.type === 'withdrawal' && e.reason === 'reserve_spend').length, 1);
+
+  // Excluir o lançamento desfaz a retirada da reserva.
+  s = removeEntry(s, { id: entry.id }, ctx);
+  assert.equal(goalBalance(s, goalId), 5000);
+  assert.equal(s.assets.find((a) => a.id === assetId).balanceCents, 5000);
+  assert.equal(s.positions[0].amountCents, 5000);
+  assert.equal(s.events.filter((e) => e.type === 'withdrawal').length, 0);
+});
+
+test('reembolsável fica fora do orçamento, vira recebível e recebimento não é receita', () => {
+  let { s, ctx, cardId, debtorId } = withCardAndDebtor();
+  s = setBudget(s, { month: '2026-08', categoryId: 'cat-casa', amountCents: 30000 }, ctx);
+  s = addIncome(s, { month: '2026-08', label: 'Salário', amountCents: 500000 }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-04', description: 'Compra doméstica', amountCents: 20000, method: 'card',
+    cardId, invoiceMonth: '2026-08', categoryId: 'cat-casa',
+  }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-05', description: 'Compra para terceiro', amountCents: 24000, method: 'card',
+    cardId, invoiceMonth: '2026-08', categoryId: 'cat-casa', reimbursable: true, debtorId,
+  }, ctx);
+  assert.equal(s.receivables.length, 1);
+  assert.equal(s.receivables[0].amountCents, 24000);
+  assert.equal(s.receivables[0].settled, false);
+  let m = computeMonth(s, '2026-08');
+  assert.equal(m.salarySpentTotalCents, 20000);
+  assert.equal(m.reimbursableTotalCents, 24000);
+  assert.equal(m.budgetRows.find((r) => r.categoryId === 'cat-casa').salarySpentCents, 20000);
+  assert.equal(m.incomeTotalCents, 500000);
+  const invoice = m.cardInvoices.find((i) => i.cardId === cardId);
+  assert.equal(invoice.totalCents, 44000);
+  assert.equal(invoice.domesticCents, 20000);
+  assert.equal(invoice.reimbursableCents, 24000);
+
+  s = settleReceivable(s, { id: s.receivables[0].id, date: '2026-08-10' }, ctx);
+  assert.equal(s.receivables[0].settled, true);
+  m = computeMonth(s, '2026-08');
+  assert.equal(m.incomeTotalCents, 500000);
+  assert.equal(m.receivables, undefined);
+  assert.equal(s.events.filter((e) => e.type === 'receivable_settlement').length, 1);
+  assert.throws(() => removeEntry(s, { id: s.receivables[0].entryId }, ctx), /já foi recebido/);
+  assert.throws(() => settleReceivable(s, { id: s.receivables[0].id }, ctx), /já foi recebido/);
+
+  assert.throws(() => addEntry(s, {
+    date: '2026-08-06', description: 'Sem devedor', amountCents: 1000, method: 'pix',
+    categoryId: 'cat-casa', reimbursable: true,
+  }, ctx), /devedor/);
+  assert.throws(() => addEntry(s, {
+    date: '2026-08-06', description: 'Crédito reembolsável', amountCents: -1000, method: 'pix',
+    categoryId: 'cat-casa', reimbursable: true, debtorId,
+  }, ctx), /não pode ser reembolsável/);
+  assert.throws(() => addEntry(s, {
+    date: '2026-08-06', description: 'Reembolsável com reserva', amountCents: 1000, method: 'pix',
+    categoryId: 'cat-casa', reimbursable: true, debtorId, reserveUses: [{ goalId: 'x', amountCents: 500 }],
+  }, ctx), /não pode usar reserva/);
+});
+
+test('excluir reembolsável em aberto remove o recebível e estorno reduz consumo', () => {
+  let { s, ctx, cardId, debtorId } = withCardAndDebtor();
+  s = addEntry(s, {
+    date: '2026-08-04', description: 'Reembolsável', amountCents: 5000, method: 'card',
+    cardId, invoiceMonth: '2026-08', categoryId: 'cat-casa', reimbursable: true, debtorId,
+  }, ctx);
+  assert.equal(s.receivables.length, 1);
+  s = removeEntry(s, { id: s.entries[0].id }, ctx);
+  assert.equal(s.receivables.length, 0);
+  assert.equal(s.entries.length, 0);
+
+  s = addEntry(s, {
+    date: '2026-08-04', description: 'Compra', amountCents: 10000, method: 'pix', categoryId: 'cat-mercado',
+  }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-05', description: 'Estorno', amountCents: -2500, method: 'pix', categoryId: 'cat-mercado',
+  }, ctx);
+  const m = computeMonth(s, '2026-08');
+  assert.equal(m.salarySpentTotalCents, 7500);
+  assert.equal(m.budgetRows.find((r) => r.categoryId === 'cat-mercado').salarySpentCents, 7500);
+});
+
+test('regras: padrão mais longo vence e empate fica com a regra mais antiga', () => {
+  let { s, ctx } = withCardAndDebtor();
+  s = addRule(s, { pattern: 'mercado', categoryId: 'cat-mercado' }, ctx);
+  s = addRule(s, { pattern: 'mercado bom', categoryId: 'cat-restaurantes' }, ctx);
+  s = addRule(s, { pattern: 'bom exemplo', categoryId: 'cat-lazer' }, ctx);
+  s = addRule(s, { pattern: 'exemplo', categoryId: 'cat-casa' }, ctx);
+  assert.equal(s.rules.length, 4);
+  // "mercado bom" e "bom exemplo" têm o mesmo comprimento; a regra mais antiga vence.
+  assert.equal(matchRule(s, 'Mercado Bom Exemplo').categoryId, 'cat-restaurantes');
+  assert.equal(matchRule(s, 'Outro Estabelecimento Exemplo').categoryId, 'cat-casa');
+  assert.equal(matchRule(s, 'Sem correspondência'), null);
+  assert.throws(() => addRule(s, { pattern: 'mercado', categoryId: 'cat-casa' }, ctx), /já existe/i);
+});
+
+test('categorias, cartões e regras protegem vínculos', () => {
+  let { s, ctx, cardId } = withCardAndDebtor();
+  s = addCategory(s, { name: 'Pet', group: 'Gatas' }, ctx);
+  assert.equal(s.categories.some((c) => c.name === 'Pet'), true);
+  assert.throws(() => addCategory(s, { name: 'pet', group: 'X' }, ctx), /já existe/i);
+  const catOutros = s.categories.find((c) => c.id === 'cat-outros').id;
+  s = addRule(s, { pattern: 'pet', categoryId: catOutros }, ctx);
+  assert.throws(() => removeCategory(s, { id: 'cat-outros' }, ctx), /em uso/);
+  assert.throws(() => addCard(s, { name: 'Cartão Teste' }, ctx), /já existe/i);
+  s = addEntry(s, {
+    date: '2026-08-01', description: 'Compra', amountCents: 100, method: 'card', cardId,
+    invoiceMonth: '2026-08', categoryId: 'cat-outros',
+  }, ctx);
+  assert.throws(() => removeCard(s, { id: cardId }, ctx), /em uso/);
+  assert.throws(() => addEntry(s, { date: '2026-08-01', description: 'X', amountCents: 100, method: 'pix', categoryId: 'nao' }, ctx), /categoria/i);
+});
