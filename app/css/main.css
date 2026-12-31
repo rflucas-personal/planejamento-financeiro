@@ -1705,6 +1705,83 @@ input::placeholder, textarea::placeholder { color: #7b857f; }
   .inline-form-grid { grid-template-columns: 1fr; }
 }
 
+.th-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.th-sort:hover { color: var(--green-strong); }
+.sort-indicator { font-size: 0.68rem; color: var(--green); }
+
+.movement-filter-row th {
+  padding: 7px 8px;
+  background: var(--surface-2);
+  vertical-align: top;
+}
+
+.movement-filter-row input,
+.movement-filter-row select {
+  width: 100%;
+  max-width: none;
+  min-height: 34px;
+  padding: 4px 7px;
+  font-size: 0.78rem;
+}
+
+/* Mantém cabeçalho ordenável e filtros visíveis no celular, acima dos cartões. */
+@media (max-width: 860px) {
+  .responsive-table.month-movements-table thead { display: block; }
+  .responsive-table.month-movements-table thead tr { display: block; }
+  .responsive-table.month-movements-table thead tr.movement-head-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 14px 0;
+  }
+  .responsive-table.month-movements-table thead tr.movement-head-row th {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .responsive-table.month-movements-table thead tr.movement-head-row th.num { text-align: left; }
+  .responsive-table.month-movements-table thead tr.movement-head-row th:last-child { display: none; }
+  .responsive-table.month-movements-table thead tr.movement-filter-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px 14px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .responsive-table.month-movements-table thead tr.movement-filter-row th {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .responsive-table.month-movements-table thead tr.movement-filter-row th:last-child {
+    grid-column: 1 / -1;
+  }
+  .month-movements-table .th-sort {
+    min-height: 36px;
+    padding: 4px 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    font-size: 0.72rem;
+  }
+}
+
 @media (pointer: coarse) {
   .btn,
   .btn-sm,

@@ -55,6 +55,13 @@ const EMPTY_ENTRIES_FILTER = {
   direction: 'all',
   debtorId: 'all',
 };
+const EMPTY_MONTH_MOVEMENTS_FILTER = {
+  date: '',
+  query: '',
+  categoryId: 'all',
+  form: 'all',
+  kind: 'all',
+};
 
 const els = {
   view: /** @type {HTMLElement} */ (document.getElementById('view')),
@@ -121,6 +128,8 @@ const app = {
     route: routeFromHash(),
     month: readSessionMonth(),
     entriesFilter: { ...EMPTY_ENTRIES_FILTER },
+    monthMovementsFilter: { ...EMPTY_MONTH_MOVEMENTS_FILTER },
+    monthMovementsSort: { key: 'date', dir: 'desc' },
     purchaseGroupByCategory: false,
     inlineEditEntryId: null,
     importDraft: {
@@ -259,6 +268,7 @@ function navigate(route) {
 function setMonth(month) {
   if (!isValidMonth(month)) return;
   app.ui.inlineEditEntryId = null;
+  app.ui.monthMovementsFilter = { ...EMPTY_MONTH_MOVEMENTS_FILTER };
   app.ui.month = month;
   app.ui.importDraft.month = month;
   writeSessionMonth(month);
@@ -695,6 +705,25 @@ async function handleAction(action, el) {
     case 'settle-receivable':
       openSettleDialog(app, id);
       break;
+    case 'sort-month-movements': {
+      const key = el.dataset.sort || 'date';
+      const allowed = ['date', 'description', 'category', 'method', 'amount'];
+      if (!allowed.includes(key)) break;
+      const current = app.ui.monthMovementsSort || { key: 'date', dir: 'desc' };
+      if (current.key === key) {
+        app.ui.monthMovementsSort = { key, dir: current.dir === 'asc' ? 'desc' : 'asc' };
+      } else {
+        app.ui.monthMovementsSort = { key, dir: key === 'date' || key === 'amount' ? 'desc' : 'asc' };
+      }
+      render();
+      const button = els.view.querySelector(`[data-action="sort-month-movements"][data-sort="${CSS.escape(key)}"]`);
+      if (button instanceof HTMLElement) button.focus();
+      break;
+    }
+    case 'clear-month-movement-filters':
+      app.ui.monthMovementsFilter = { ...EMPTY_MONTH_MOVEMENTS_FILTER };
+      render();
+      break;
     case 'start-inline-entry': {
       const entry = app.state.entries.find((item) => item.id === id);
       if (!entry) {
@@ -983,6 +1012,17 @@ document.addEventListener('change', (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
 
+  if (target.matches('[data-month-filter]') && (target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) {
+    const field = target.dataset.monthFilter;
+    if (field && field !== 'query') {
+      app.ui.monthMovementsFilter = { ...EMPTY_MONTH_MOVEMENTS_FILTER, ...(app.ui.monthMovementsFilter || {}), [field]: target.value };
+      render();
+      const next = els.view.querySelector(`[data-month-filter="${CSS.escape(field)}"]`);
+      if (next instanceof HTMLElement) next.focus();
+      return;
+    }
+  }
+
   if (target instanceof HTMLInputElement && target.matches('[data-inline-field="reimbursable"]')) {
     const row = target.closest('[data-inline-edit-id]');
     const debtor = row?.querySelector('[data-inline-field="debtorId"]');
@@ -1054,6 +1094,16 @@ document.addEventListener('change', (event) => {
 document.addEventListener('input', (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
+  if (target instanceof HTMLInputElement && target.matches('[data-month-filter="query"]')) {
+    app.ui.monthMovementsFilter = { ...EMPTY_MONTH_MOVEMENTS_FILTER, ...(app.ui.monthMovementsFilter || {}), query: target.value };
+    render();
+    const next = els.view.querySelector('[data-month-filter="query"]');
+    if (next instanceof HTMLInputElement) {
+      next.focus();
+      next.setSelectionRange(next.value.length, next.value.length);
+    }
+    return;
+  }
   if (target.id === 'import-text' && target instanceof HTMLTextAreaElement) {
     const draft = app.ui.importDraft;
     draft.text = target.value;

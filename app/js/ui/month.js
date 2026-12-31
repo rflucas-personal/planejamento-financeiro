@@ -3,6 +3,7 @@ import {
   computeMonth, projectionRows, goalSummaries,
 } from '../core/selectors.js';
 import { addMonths, monthLabel, monthShortLabel } from '../core/month.js';
+import { METHOD_LABELS, normalizeText } from '../core/model.js';
 import {
   esc, formatBRL, formatDateShort, monthWithCapital, chip, icon,
   pageHead, emptyState, sectionHead, monthNav, categoryTag,
@@ -142,7 +143,84 @@ function allocationsTable(goalRows, m) {
   </div>`;
 }
 
-function entriesTable(entries, state, inlineEditId = null) {
+function movementMatchesFilter(entry, filter) {
+  if (filter.date && entry.date !== filter.date) return false;
+  if (filter.categoryId !== 'all' && entry.categoryId !== filter.categoryId) return false;
+  if (filter.form !== 'all') {
+    if (filter.form.startsWith('card:')) {
+      if (entry.method !== 'card' || entry.cardId !== filter.form.slice(5)) return false;
+    } else if (entry.method !== filter.form) {
+      return false;
+    }
+  }
+  if (filter.kind === 'actual' && entry.projected) return false;
+  if (filter.kind === 'projected' && !entry.projected) return false;
+  if (filter.kind === 'credit' && !(entry.amountCents < 0)) return false;
+  const query = normalizeText(filter.query);
+  if (!query) return true;
+  const haystack = normalizeText(`${entry.description} ${entry.categoryName || ''} ${entry.debtorName || ''} ${entry.methodLabel || ''} ${entry.cardName || ''}`);
+  return haystack.includes(query);
+}
+
+function movementSortValue(entry, key) {
+  if (key === 'date') return entry.date || '';
+  if (key === 'description') return normalizeText(entry.description || '');
+  if (key === 'category') return normalizeText(entry.categoryName || '');
+  if (key === 'method') return normalizeText(`${entry.methodLabel || ''} ${entry.cardName || ''}`);
+  if (key === 'amount') return entry.amountCents || 0;
+  return '';
+}
+
+function sortMovements(entries, sort) {
+  return [...entries].sort((a, b) => {
+    const av = movementSortValue(a, sort.key);
+    const bv = movementSortValue(b, sort.key);
+    let cmp = 0;
+    if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
+    else if (typeof av === 'string' && typeof bv === 'string') cmp = av.localeCompare(bv, 'pt-BR');
+    if (cmp === 0) {
+      if (a.date !== b.date) cmp = a.date < b.date ? 1 : -1;
+      else if (Boolean(a.projected) !== Boolean(b.projected)) cmp = a.projected ? 1 : -1;
+      else cmp = (a.id || '').localeCompare(b.id || '');
+    }
+    return sort.dir === 'asc' ? cmp : -cmp;
+  });
+}
+
+function sortableHeader(label, key, sort, numeric = false) {
+  const active = sort.key === key;
+  const ariaSort = active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none';
+  const indicator = active ? `<span class="sort-indicator" aria-hidden="true">${sort.dir === 'asc' ? '▲' : '▼'}</span>` : '';
+  return `<th scope="col"${numeric ? ' class="num"' : ''} aria-sort="${ariaSort}"><button type="button" class="th-sort" data-action="sort-month-movements" data-sort="${key}" title="Ordenar por ${esc(label)}">${esc(label)} ${indicator}</button></th>`;
+}
+
+function movementFilterRow(state, filter, hasFilter) {
+  const categoryOptions = `<option value="all"${filter.categoryId === 'all' ? ' selected' : ''}>Todas as categorias</option>`
+    + state.categories.map((category) => `<option value="${esc(category.id)}"${filter.categoryId === category.id ? ' selected' : ''}>${esc(category.name)}</option>`).join('');
+  const formOptions = [
+    `<option value="all"${filter.form === 'all' ? ' selected' : ''}>Todas as formas</option>`,
+    `<option value="card"${filter.form === 'card' ? ' selected' : ''}>Cartão (todos)</option>`,
+    ...state.cards.map((card) => `<option value="card:${esc(card.id)}"${filter.form === `card:${card.id}` ? ' selected' : ''}>${esc(card.name)}</option>`),
+    ...['debit', 'pix', 'cash'].map((method) => `<option value="${method}"${filter.form === method ? ' selected' : ''}>${esc(METHOD_LABELS[method])}</option>`),
+  ].join('');
+  const kindOptions = [
+    ['all', 'Todos os tipos'],
+    ['actual', 'Reais'],
+    ['projected', 'Previstos'],
+    ['credit', 'Estornos e créditos'],
+  ].map(([value, label]) => `<option value="${value}"${filter.kind === value ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  return `<tr class="movement-filter-row">
+    <th><input type="date" data-month-filter="date" value="${esc(filter.date)}" aria-label="Filtrar por data"></th>
+    <th><input type="search" data-month-filter="query" value="${esc(filter.query)}" placeholder="Buscar descrição..." aria-label="Filtrar por descrição"></th>
+    <th><select data-month-filter="categoryId" aria-label="Filtrar por categoria">${categoryOptions}</select></th>
+    <th><select data-month-filter="form" aria-label="Filtrar por forma ou cartão">${formOptions}</select></th>
+    <th><select data-month-filter="kind" aria-label="Filtrar por situação">${kindOptions}</select></th>
+    <th><button type="button" class="btn btn-sm btn-ghost" data-action="clear-month-movement-filters"${hasFilter ? '' : ' hidden'}>Limpar</button></th>
+  </tr>`;
+}
+
+function entriesTable(entries, state, inlineEditId = null, options = /** @type {{ filter?: any, sort?: any, totalCount?: number }} */ ({})) {
+  const { filter, sort, totalCount = entries.length } = options;
   const rows = entries.map((entry) => {
     if (entry.projected) {
       const meta = entry.forecastKind === 'installment'
@@ -195,16 +273,37 @@ function entriesTable(entries, state, inlineEditId = null) {
       </td>
     </tr>`;
   }).join('');
+  const useFilters = Boolean(filter && sort);
+  const activeFilter = filter || { date: '', query: '', categoryId: 'all', form: 'all', kind: 'all' };
+  const activeSort = sort || { key: 'date', dir: 'desc' };
+  const hasFilter = String(activeFilter.date || '') !== ''
+    || String(activeFilter.query || '').trim() !== ''
+    || activeFilter.categoryId !== 'all'
+    || activeFilter.form !== 'all'
+    || activeFilter.kind !== 'all';
+  const bodyRows = rows || `<tr><td colspan="6" class="muted">Nenhum movimento encontrado com estes filtros.</td></tr>`;
+  const header = useFilters
+    ? `<tr class="movement-head-row">
+        ${sortableHeader('Data', 'date', activeSort)}
+        ${sortableHeader('Descrição', 'description', activeSort)}
+        ${sortableHeader('Categoria', 'category', activeSort)}
+        ${sortableHeader('Forma', 'method', activeSort)}
+        ${sortableHeader('Valor', 'amount', activeSort, true)}
+        <th scope="col"><span class="sr-only">Ações</span></th>
+      </tr>
+      ${movementFilterRow(state, activeFilter, hasFilter)}`
+    : `<tr>
+        <th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Categoria</th>
+        <th scope="col">Forma</th><th scope="col" class="num">Valor</th><th scope="col"><span class="sr-only">Ações</span></th>
+      </tr>`;
   return `<div class="card table-card">
     <div class="table-wrap">
-      <table class="data-table responsive-table">
-        <thead><tr>
-          <th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Categoria</th>
-          <th scope="col">Forma</th><th scope="col" class="num">Valor</th><th scope="col"><span class="sr-only">Ações</span></th>
-        </tr></thead>
-        <tbody>${rows}</tbody>
+      <table class="data-table responsive-table month-movements-table">
+        <thead>${header}</thead>
+        <tbody>${bodyRows}</tbody>
       </table>
     </div>
+    ${useFilters ? `<p class="table-summary" data-testid="month-movements-summary">Mostrando ${entries.length} de ${totalCount} movimento(s).</p>` : ''}
   </div>`;
 }
 
@@ -260,13 +359,27 @@ export function renderMonth(state, ui) {
       actions: budgetsAction,
     });
 
-  const movements = [...m.entries, ...m.projectedEntries].sort((a, b) => {
-    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
-    if (Boolean(a.projected) !== Boolean(b.projected)) return a.projected ? 1 : -1;
-    return 0;
-  });
-  const entriesHtml = movements.length
-    ? entriesTable(movements, state, ui.inlineEditEntryId)
+  const allMovements = [...m.entries, ...m.projectedEntries];
+  const movementFilter = {
+    date: '',
+    query: '',
+    categoryId: 'all',
+    form: 'all',
+    kind: 'all',
+    ...(ui.monthMovementsFilter || {}),
+  };
+  const rawSort = ui.monthMovementsSort || {};
+  const movementSort = {
+    key: ['date', 'description', 'category', 'method', 'amount'].includes(rawSort.key) ? rawSort.key : 'date',
+    dir: rawSort.dir === 'asc' ? 'asc' : 'desc',
+  };
+  const filteredMovements = sortMovements(allMovements.filter((entry) => movementMatchesFilter(entry, movementFilter)), movementSort);
+  const entriesHtml = allMovements.length
+    ? entriesTable(filteredMovements, state, ui.inlineEditEntryId, {
+      filter: movementFilter,
+      sort: movementSort,
+      totalCount: allMovements.length,
+    })
     : emptyState({
       title: 'Nenhum movimento neste mês',
       text: 'Lance uma despesa manualmente ou importe a fatura do cartão e os gastos em débito/PIX.',

@@ -25,7 +25,7 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 
 ## Capacidades da versão 1.0
 
-- Mês: receitas planejadas e recebidas, orçamentos por categoria agrupados por reserva, aportes planejados, realizado, previsto, sobra e alocações por objetivo; totais mostram planejado e realizado lado a lado.
+- Mês: receitas planejadas e recebidas, orçamentos por categoria agrupados por reserva, aportes planejados, realizado, previsto, sobra e alocações por objetivo; totais mostram planejado e realizado lado a lado; movimentos do mês têm filtros no cabeçalho (data, descrição, categoria, forma/cartão, situação) e ordenação por coluna.
 - Reservas ligadas a orçamentos: Capital de Giro cobre excessos do dia a dia, Viagem desconta gastos do aporte, Emergência recebe a sobra até o teto e transborda para Futura Casa; aportes e resgates são transferências editáveis e confirmáveis.
 - Categorias com cor própria e marcador visual nas tabelas; regras de classificação reutilizáveis na importação.
 - Lançamentos manuais de despesas e estornos, com forma de pagamento, vínculo opcional a parcela/recorrente, reembolsável e uso de reserva; edição inline nas tabelas de Mês e Movimentos, edição completa em diálogo e exclusão de lançamentos já inseridos.
