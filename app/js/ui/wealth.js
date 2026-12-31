@@ -25,6 +25,15 @@ function describeEvent(event, state) {
       amount: `${sign}${formatBRL(event.amountCents)}`,
     };
   }
+  if (event.type === 'netting') {
+    const from = goalName(event.fromGoalId);
+    const to = goalName(event.toGoalId);
+    return {
+      title: `Compensação virtual em ${assetName}`,
+      detail: `${from} → ${to} · sem resgate nem aporte real${event.note ? ` · ${event.note}` : ''}`,
+      amount: formatBRL(event.amountCents),
+    };
+  }
   if (event.type === 'reallocation') {
     const from = event.fromGoalId ? goalName(event.fromGoalId) : 'Não alocado';
     const to = event.toGoalId ? goalName(event.toGoalId) : 'Não alocado';
@@ -212,7 +221,7 @@ export function renderWealth(state, ui) {
     eyebrow: 'Reservas',
     title: 'Reservas e investimentos',
     subtitle: 'Objetivos ficam separados do orçamento. O saldo dos investimentos é atualizado manualmente; rendimento e realocação entre posições são proporcionais e virtuais.',
-    actions: `<div class="row-actions">${monthNav(ui)}<button type="button" class="btn btn-sm" data-action="confirm-month-movements">Confirmar movimentos</button><button type="button" class="btn btn-primary" data-action="open-contribute">${icon('plus', 18)} Aportar</button></div>`,
+    actions: `<div class="row-actions">${monthNav(ui)}<button type="button" class="btn btn-sm" data-action="open-month-strategy">Melhor estratégia</button><button type="button" class="btn btn-sm" data-action="confirm-month-movements">Confirmar movimentos</button><button type="button" class="btn btn-primary" data-action="open-contribute">${icon('plus', 18)} Aportar</button></div>`,
   });
 
   return `${head}

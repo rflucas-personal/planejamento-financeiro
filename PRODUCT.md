@@ -22,6 +22,7 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 - Reservas são objetivos com meta. Aportes param ao atingir a meta. Gastos podem usar a reserva; se faltar saldo, o restante é despesa do mês.
 - Investimentos têm saldo atualizado manualmente. Posições virtuais distribuem o ativo entre objetivos; rendimento é proporcional; realocação virtual não move dinheiro real.
 - Importações chegam por CSV canônico, inclusive arquivos produzidos por um agente a partir de prints/PDFs.
+- Reservas e alocações do mês oferecem uma melhor estratégia de compensação: resgates pendentes e aportes pendentes são casados por realocação virtual dentro do mesmo investimento antes de qualquer movimentação real.
 
 ## Capacidades da versão 1.0
 

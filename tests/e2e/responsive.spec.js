@@ -149,6 +149,31 @@ test.describe('celular 390×844', () => {
     expect(dialogMetrics.scrollWidth).toBeLessThanOrEqual(dialogMetrics.innerWidth);
     await page.locator('#dialog-cancel').tap();
     await expect(page.locator('#app-dialog')).toBeHidden();
+
+    // Diálogo da melhor estratégia também cabe na tela do celular.
+    await page.getByRole('button', { name: 'Melhor estratégia' }).first().tap();
+    await expect(page.locator('#app-dialog')).toBeVisible();
+    await expect(page.locator('#dialog-title')).toContainText('Melhor estratégia');
+    const strategyMetrics = await page.evaluate(() => {
+      const dialog = document.getElementById('app-dialog');
+      const body = document.querySelector('.dialog-body');
+      const rect = dialog.getBoundingClientRect();
+      return {
+        left: rect.left,
+        right: rect.right,
+        innerWidth: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        bodyScrollWidth: body ? body.scrollWidth : 0,
+        bodyClientWidth: body ? body.clientWidth : 0,
+      };
+    });
+    expect(strategyMetrics.left).toBeGreaterThanOrEqual(0);
+    expect(strategyMetrics.right).toBeLessThanOrEqual(strategyMetrics.innerWidth);
+    expect(strategyMetrics.scrollWidth).toBeLessThanOrEqual(strategyMetrics.innerWidth);
+    expect(strategyMetrics.bodyScrollWidth).toBeLessThanOrEqual(strategyMetrics.bodyClientWidth);
+    await page.screenshot({ path: testInfo.outputPath('mobile-estrategia.png') });
+    await page.locator('#dialog-cancel').tap();
+    await expect(page.locator('#app-dialog')).toBeHidden();
   });
 });
 

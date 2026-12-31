@@ -11,7 +11,7 @@ import {
 import {
   addGoal, updateGoal, addAsset, contribute, reallocate, updateAssetBalance, withdrawReserve,
 } from '../core/wealth.js';
-import { confirmMonthMovements } from '../core/allocations.js';
+import { confirmMonthMovements, planMonthStrategy, applyMonthStrategy } from '../core/allocations.js';
 import {
   createEncryptedBackup, markBackupDone, validateBackupPassword,
 } from '../core/backup.js';
@@ -401,6 +401,97 @@ export function openConfirmMonthDialog(app) {
       }
       const next = confirmMonthMovements(app.state, { month, contributions, withdrawals }, app.ctx);
       app.commit(next, 'Movimentos do mês confirmados.');
+    },
+  });
+}
+
+export function openMonthStrategyDialog(app) {
+  const month = app.ui.month;
+  const strategy = planMonthStrategy(app.state, month);
+  const { moves, residualContributions, residualWithdrawals, totals, hasPending } = strategy;
+  if (!hasPending) {
+    app.openDialog({
+      title: `Melhor estratégia de ${monthWithCapital(month)}`,
+      cancelLabel: 'Fechar',
+      submitLabel: null,
+      body: '<p>Nenhum movimento de reserva pendente neste mês. O que já foi confirmado aparece no realizado.</p>',
+    });
+    return;
+  }
+  const hasResidualContributions = residualContributions.length > 0;
+  const hasAssets = app.state.assets.length > 0;
+  const assetOptions = hasAssets
+    ? options(app.state.assets.map((asset) => ({ value: asset.id, label: `${asset.name} · ${formatBRL(asset.balanceCents)}` })), app.state.assets[0].id)
+    : '';
+  const kindLabel = (kind) => (kind === 'emergency' ? 'Emergência' : kind === 'overflow' ? 'Transbordo' : 'Aporte');
+  const kindNote = (kind) => {
+    if (kind === 'emergency') return ' real · sobra do mês';
+    if (kind === 'overflow') return ' real · transbordo da Emergência';
+    return ' real';
+  };
+  const movesHtml = moves.length
+    ? `<div class="strategy-block">
+        <h3>Compensação virtual</h3>
+        <p class="field-hint">Move só a alocação entre reservas dentro do mesmo investimento. O saldo do investimento não muda e não há resgate nem aporte real nessa parte.</p>
+        <ul class="manage-list" data-testid="strategy-moves">
+          ${moves.map((move) => `<li class="manage-row">
+            <div>
+              <strong>${esc(move.fromGoalName)} → ${esc(move.toGoalName)}</strong>
+              <p class="help">${esc(move.assetName)} · realocação virtual</p>
+            </div>
+            <strong>${esc(formatBRL(move.amountCents))}</strong>
+          </li>`).join('')}
+        </ul>
+      </div>`
+    : '<p class="field-hint" data-testid="strategy-no-moves">Não há resgates e aportes dos dois lados para compensar neste mês. Os movimentos abaixo continuam como aportes ou resgates reais.</p>';
+  const residualRows = [
+    ...residualContributions.map((item) => `<li class="manage-row" data-testid="strategy-residual-contribution">
+      <div><strong>${esc(item.goalName)}</strong><p class="help">${kindLabel(item.allocationKind)}${kindNote(item.allocationKind)}</p></div>
+      <strong>${esc(formatBRL(item.amountCents))}</strong>
+    </li>`),
+    ...residualWithdrawals.map((item) => `<li class="manage-row" data-testid="strategy-residual-withdrawal">
+      <div><strong>${esc(item.goalName)}</strong><p class="help">Resgate real</p></div>
+      <strong>${esc(formatBRL(item.amountCents))}</strong>
+    </li>`),
+  ];
+  const assetField = !hasResidualContributions
+    ? ''
+    : hasAssets
+      ? fieldSelect('strategy-asset', 'Investimento de destino dos aportes restantes', assetOptions, {
+        required: true,
+        hint: 'Só os aportes reais restantes entram neste investimento; a compensação fica onde o dinheiro já está.',
+      })
+      : '<p class="field-hint">Nenhum investimento cadastrado. Cadastre um investimento em Reservas para confirmar os aportes restantes.</p>';
+  const residualHtml = residualRows.length
+    ? `<div class="strategy-block">
+        <h3>Movimentações reais restantes</h3>
+        <ul class="manage-list" data-testid="strategy-residuals">${residualRows.join('')}</ul>
+        ${assetField}
+      </div>`
+    : '';
+  const summary = moves.length
+    ? `Há ${formatBRL(totals.pendingWithdrawalsCents)} de resgates e ${formatBRL(totals.pendingContributionsCents)} de aportes previstos. É possível compensar ${formatBRL(totals.nettedCents)} sem movimentar dinheiro.`
+    : `Há ${formatBRL(totals.pendingContributionsCents)} de aportes e ${formatBRL(totals.pendingWithdrawalsCents)} de resgates previstos neste mês.`;
+  const body = `<div class="strategy-summary" data-testid="strategy-summary">
+      <p>${esc(summary)}</p>
+      ${moves.length ? `<p class="field-hint">Aporte real restante: <strong>${esc(formatBRL(totals.residualContributionsCents))}</strong> · Resgate real restante: <strong>${esc(formatBRL(totals.residualWithdrawalsCents))}</strong></p>` : ''}
+    </div>
+    ${movesHtml}
+    ${residualHtml}
+    <p class="field-hint strategy-note">Compensação não é resgate nem aporte: não movimenta dinheiro entre investimentos e não entra nos totais de aportes ou resgates reais. O app não calcula IOF nem impostos.</p>`;
+  app.openDialog({
+    title: `Melhor estratégia de ${monthWithCapital(month)}`,
+    description: 'Calculada com o estado atual das reservas, posições e pendências do mês.',
+    submitLabel: moves.length ? 'Aplicar estratégia' : 'Confirmar movimentos',
+    cancelLabel: 'Cancelar',
+    body,
+    onSubmit: (values) => {
+      const assetId = String(values.get('strategy-asset') || '');
+      const next = applyMonthStrategy(app.state, { month, assetId: assetId || undefined }, app.ctx);
+      const message = moves.length
+        ? `Estratégia aplicada: ${formatBRL(totals.nettedCents)} compensados sem movimentar dinheiro.`
+        : 'Movimentos do mês confirmados.';
+      app.commit(next, message);
     },
   });
 }

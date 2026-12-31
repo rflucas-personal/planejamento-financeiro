@@ -30,7 +30,7 @@ import {
   openGoalDialog, openAssetDialog, openContributeDialog, openReallocateDialog,
   openUpdateBalanceDialog, openWithdrawDialog, openExportBackupDialog,
   openCategoryDialog, openCardDialog, openDebtorDialog, openRuleDialog,
-  openReceivedIncomeDialog, openConfirmMonthDialog,
+  openReceivedIncomeDialog, openConfirmMonthDialog, openMonthStrategyDialog,
 } from './ui/forms.js';
 import { esc, formatBRL, paintCategoryColors } from './ui/components.js';
 
@@ -527,6 +527,9 @@ async function handleAction(action, el) {
     }
     case 'confirm-month-movements':
       openConfirmMonthDialog(app);
+      break;
+    case 'open-month-strategy':
+      openMonthStrategyDialog(app);
       break;
     case 'open-budgets':
       openBudgetsDialog(app);

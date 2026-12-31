@@ -45,9 +45,18 @@ function eventsForMonth(state, month) {
 
 function contributionMap(state, month) {
   const byGoal = new Map();
+  const nettedTo = new Map();
   let total = 0;
+  let nettedTotal = 0;
   const destination = { emergency: 0, overflow: 0, other: 0 };
   for (const event of eventsForMonth(state, month)) {
+    if (event.type === 'netting') {
+      const amount = event.amountCents || 0;
+      if (!event.toGoalId || !event.fromGoalId) continue;
+      nettedTo.set(event.toGoalId, (nettedTo.get(event.toGoalId) || 0) + amount);
+      nettedTotal += amount;
+      continue;
+    }
     if (event.type !== 'contribution') continue;
     total += event.amountCents || 0;
     const allocations = Array.isArray(event.allocations) ? event.allocations : [];
@@ -64,20 +73,29 @@ function contributionMap(state, month) {
       }
     }
   }
-  return { byGoal, total, destination };
+  return { byGoal, nettedTo, total, nettedTotal, destination };
 }
 
 function withdrawalMap(state, month) {
   const byGoal = new Map();
+  const nettedFrom = new Map();
   let total = 0;
   let reserveSpend = 0;
+  let nettedTotal = 0;
   for (const event of eventsForMonth(state, month)) {
+    if (event.type === 'netting') {
+      const amount = event.amountCents || 0;
+      if (!event.fromGoalId || !event.toGoalId) continue;
+      nettedFrom.set(event.fromGoalId, (nettedFrom.get(event.fromGoalId) || 0) + amount);
+      nettedTotal += amount;
+      continue;
+    }
     if (event.type !== 'withdrawal') continue;
     total += event.amountCents || 0;
     if (event.reason === 'reserve_spend') reserveSpend += event.amountCents || 0;
     if (event.goalId) byGoal.set(event.goalId, (byGoal.get(event.goalId) || 0) + (event.amountCents || 0));
   }
-  return { byGoal, total, reserveSpend, availableToCash: total - reserveSpend };
+  return { byGoal, nettedFrom, total, reserveSpend, nettedTotal, availableToCash: total - reserveSpend };
 }
 
 /**
@@ -109,7 +127,9 @@ export function computeAllocations(state, month) {
       ? domesticEntries.filter((entry) => linkedIds.has(entry.categoryId)).reduce((acc, entry) => acc + entry.amountCents, 0)
       : 0;
     const confirmedContributionCents = contrib.byGoal.get(goal.id) || 0;
+    const nettedInCents = contrib.nettedTo.get(goal.id) || 0;
     const confirmedWithdrawalCents = withdraw.byGoal.get(goal.id) || 0;
+    const nettedOutCents = withdraw.nettedFrom.get(goal.id) || 0;
     const roomCents = capCents > 0 ? Math.max(capCents - balanceCents, 0) : null;
     const missingCents = targetCents > 0 ? Math.max(targetCents - balanceCents, 0) : null;
     const missingCapCents = capCents > 0 ? Math.max(capCents - balanceCents, 0) : null;
@@ -129,15 +149,15 @@ export function computeAllocations(state, month) {
       const net = plannedBudgetCents - actualSpentCents;
       rawContributionCents = Math.max(net, 0);
       rawWithdrawalCents = Math.max(-net, 0);
-      const remainingContribution = Math.max(rawContributionCents - confirmedContributionCents, 0);
+      const remainingContribution = Math.max(rawContributionCents - confirmedContributionCents - nettedInCents, 0);
       pendingContributionCents = roomCents === null ? remainingContribution : Math.min(remainingContribution, roomCents);
-      const remainingWithdrawal = Math.max(rawWithdrawalCents - confirmedWithdrawalCents, 0);
+      const remainingWithdrawal = Math.max(rawWithdrawalCents - confirmedWithdrawalCents - nettedOutCents, 0);
       pendingWithdrawalCents = Math.min(remainingWithdrawal, balanceCents);
       uncoveredCents = Math.max(remainingWithdrawal - pendingWithdrawalCents, 0);
       plannedContributionCents = 0;
     } else if (mode === 'fixed' || mode === 'manual') {
       rawContributionCents = plannedFixedEffective;
-      pendingContributionCents = Math.max(plannedFixedEffective - confirmedContributionCents, 0);
+      pendingContributionCents = Math.max(plannedFixedEffective - confirmedContributionCents - nettedInCents, 0);
     }
 
     return {
@@ -158,7 +178,9 @@ export function computeAllocations(state, month) {
       rawContributionCents,
       rawWithdrawalCents,
       confirmedContributionCents,
+      nettedInCents,
       confirmedWithdrawalCents,
+      nettedOutCents,
       pendingContributionCents,
       pendingWithdrawalCents,
       pendingOverflowContributionCents: 0,
@@ -220,6 +242,7 @@ export function computeAllocations(state, month) {
     nonDestinationContributionsCents: contrib.destination.other,
     withdrawalsMadeCents: withdraw.total,
     withdrawalsAvailableCents: withdraw.availableToCash,
+    nettedCents: contrib.nettedTotal,
     salarySpentTotalCents: salarySpentCents,
     realizedLeftoverGeneratedCents,
     unallocatedCashCents: unallocatedCashBeforePendingCents,
@@ -229,6 +252,72 @@ export function computeAllocations(state, month) {
     pendingOverflowCents,
     plannedFixedTotalCents,
   };
+}
+
+/** Trecho comum de um aporte real (confirmação manual ou estratégia). */
+function applyContributionItem(next, item, { month, date, ctx, source = 'month-confirmation', note = '' }) {
+  const goal = next.goals.find((g) => g.id === item?.goalId);
+  if (!goal) throw new Error('Objetivo do aporte não encontrado.');
+  const asset = next.assets.find((a) => a.id === item?.assetId);
+  if (!asset) throw new Error('Escolha um investimento existente para o aporte.');
+  const amountCents = item?.amountCents;
+  assertInt(amountCents, 'Valor do aporte');
+  if (amountCents <= 0) throw new Error('O valor do aporte deve ser maior que zero.');
+  const capCents = goalCapCents(goal);
+  if (capCents > 0) {
+    const missing = Math.max(capCents - goalBalance(next, goal.id), 0);
+    if (missing <= 0) throw new Error(`O teto de "${goal.name}" já foi atingido.`);
+    if (amountCents > missing) {
+      throw new Error(`O aporte para "${goal.name}" excede o teto disponível (${formatBRL(missing)}).`);
+    }
+  }
+  asset.balanceCents += amountCents;
+  asset.updatedAt = ctx.now;
+  const position = next.positions.find((p) => p.assetId === asset.id && p.goalId === goal.id);
+  if (position) position.amountCents += amountCents;
+  else {
+    next.positions.push({
+      id: ctx.newId('pos'),
+      assetId: asset.id,
+      goalId: goal.id,
+      amountCents,
+    });
+  }
+  const allocationKind = item?.allocationKind
+    || (goal.mode === 'leftover' ? 'emergency' : 'plan');
+  next.events.push({
+    id: ctx.newId('evt'),
+    type: 'contribution',
+    date,
+    month,
+    assetId: asset.id,
+    allocations: [{ goalId: goal.id, amountCents }],
+    amountCents,
+    allocationKind,
+    source,
+    note: note || '',
+    createdAt: ctx.now,
+  });
+}
+
+/** Trecho comum de um resgate real do mês. */
+function applyWithdrawalItem(next, item, { month, date, rawCtx, reason = 'goal_overage', note = '' }) {
+  const goal = next.goals.find((g) => g.id === item?.goalId);
+  if (!goal) throw new Error('Objetivo do resgate não encontrado.');
+  const amountCents = item?.amountCents;
+  assertInt(amountCents, 'Valor do resgate');
+  if (amountCents <= 0) throw new Error('O valor do resgate deve ser maior que zero.');
+  const available = goalBalance(next, goal.id);
+  if (available < amountCents) {
+    throw new Error(`Saldo insuficiente de "${goal.name}" para resgate (disponível: ${formatBRL(available)}).`);
+  }
+  const drawn = drawFromGoal(next, goal.id, amountCents, date, rawCtx, {
+    reason,
+    note: note || `Resgate do mês ${month}`,
+  });
+  if (drawn !== amountCents) {
+    throw new Error(`Não foi possível resgatar ${formatBRL(amountCents)} de "${goal.name}".`);
+  }
 }
 
 /**
@@ -245,69 +334,236 @@ export function confirmMonthMovements(state, params, rawCtx) {
   }
   const next = clone(state);
   const date = endOfMonthDate(month);
-
+  const note = typeof params?.note === 'string' ? params.note.trim().slice(0, 160) : '';
   for (const item of contributions) {
-    const goal = next.goals.find((g) => g.id === item?.goalId);
-    if (!goal) throw new Error('Objetivo do aporte não encontrado.');
-    const asset = next.assets.find((a) => a.id === item?.assetId);
-    if (!asset) throw new Error('Escolha um investimento existente para o aporte.');
-    const amountCents = item?.amountCents;
-    assertInt(amountCents, 'Valor do aporte');
-    if (amountCents <= 0) throw new Error('O valor do aporte deve ser maior que zero.');
-    const capCents = goalCapCents(goal);
-    if (capCents > 0) {
-      const missing = Math.max(capCents - goalBalance(next, goal.id), 0);
-      if (missing <= 0) throw new Error(`O teto de "${goal.name}" já foi atingido.`);
-      if (amountCents > missing) {
-        throw new Error(`O aporte para "${goal.name}" excede o teto disponível (${formatBRL(missing)}).`);
-      }
+    applyContributionItem(next, item, { month, date, ctx, source: 'month-confirmation', note });
+  }
+  for (const item of withdrawals) {
+    applyWithdrawalItem(next, item, { month, date, rawCtx });
+  }
+  next.meta.revision += 1;
+  next.meta.updatedAt = ctx.now;
+  return next;
+}
+
+/**
+ * Calcula a melhor compensação do mês sem alterar o estado: casar resgates
+ * pendentes com aportes pendentes movendo só a alocação virtual dentro do
+ * mesmo investimento. Devolve as realocações virtuais e o que sobra de real.
+ */
+export function planMonthStrategy(state, month) {
+  assertMonth(month);
+  const allocations = computeAllocations(state, month);
+  const pendingContribItems = [];
+  allocations.rows.forEach((row, index) => {
+    if (row.pendingContributionCents > 0) {
+      pendingContribItems.push({
+        goalId: row.id,
+        goalName: row.name,
+        amountCents: row.pendingContributionCents,
+        allocationKind: row.mode === 'leftover' ? 'emergency' : 'plan',
+        order: index * 2,
+      });
     }
-    asset.balanceCents += amountCents;
-    asset.updatedAt = ctx.now;
-    const position = next.positions.find((p) => p.assetId === asset.id && p.goalId === goal.id);
-    if (position) position.amountCents += amountCents;
+    if (row.pendingOverflowContributionCents > 0) {
+      pendingContribItems.push({
+        goalId: row.id,
+        goalName: row.name,
+        amountCents: row.pendingOverflowContributionCents,
+        allocationKind: 'overflow',
+        order: index * 2 + 1,
+      });
+    }
+  });
+
+  const pendingWithdrawItems = allocations.rows
+    .filter((row) => row.pendingWithdrawalCents > 0)
+    .map((row, index) => ({
+      goalId: row.id,
+      goalName: row.name,
+      amountCents: row.pendingWithdrawalCents,
+      remaining: row.pendingWithdrawalCents,
+      order: index,
+      assets: state.assets.map((asset) => {
+        const position = state.positions.find((p) => p.assetId === asset.id && p.goalId === row.id && p.amountCents > 0);
+        return position
+          ? { assetId: asset.id, assetName: asset.name, remaining: position.amountCents }
+          : null;
+      }).filter(Boolean),
+    }));
+
+  const capLeft = new Map();
+  for (const goal of state.goals) {
+    const capCents = goalCapCents(goal);
+    capLeft.set(goal.id, capCents > 0 ? Math.max(capCents - goalBalance(state, goal.id), 0) : Infinity);
+  }
+
+  const demands = pendingContribItems
+    .map((item) => ({ ...item, key: `${item.goalId}|${item.allocationKind}`, remaining: item.amountCents }))
+    .sort((a, b) => b.amountCents - a.amountCents || a.order - b.order);
+  const moves = [];
+
+  for (const demand of demands) {
+    while (demand.remaining > 0) {
+      const room = capLeft.get(demand.goalId);
+      if (room !== undefined && room <= 0) break;
+      const candidates = pendingWithdrawItems
+        .filter((supply) => supply.goalId !== demand.goalId
+          && supply.remaining > 0
+          && supply.assets.some((item) => item.remaining > 0))
+        .sort((a, b) => b.remaining - a.remaining || a.order - b.order);
+      if (candidates.length === 0) break;
+      const supply = candidates[0];
+      const assetsAvailable = supply.assets
+        .filter((item) => item.remaining > 0)
+        .sort((a, b) => b.remaining - a.remaining);
+      const asset = assetsAvailable[0];
+      const amount = Math.min(
+        demand.remaining,
+        supply.remaining,
+        asset.remaining,
+        room === undefined ? Infinity : room,
+      );
+      if (!Number.isSafeInteger(amount) || amount <= 0) break;
+      const existing = moves.find((move) => move.assetId === asset.assetId
+        && move.fromGoalId === supply.goalId
+        && move.toGoalId === demand.goalId
+        && move.allocationKind === demand.allocationKind);
+      if (existing) existing.amountCents += amount;
+      else {
+        moves.push({
+          assetId: asset.assetId,
+          assetName: asset.assetName,
+          fromGoalId: supply.goalId,
+          fromGoalName: supply.goalName,
+          toGoalId: demand.goalId,
+          toGoalName: demand.goalName,
+          amountCents: amount,
+          allocationKind: demand.allocationKind,
+        });
+      }
+      demand.remaining -= amount;
+      supply.remaining -= amount;
+      asset.remaining -= amount;
+      if (room !== undefined && room !== Infinity) capLeft.set(demand.goalId, room - amount);
+    }
+  }
+
+  const nettedByDemand = new Map();
+  const nettedBySupply = new Map();
+  for (const move of moves) {
+    const demandKey = `${move.toGoalId}|${move.allocationKind}`;
+    nettedByDemand.set(demandKey, (nettedByDemand.get(demandKey) || 0) + move.amountCents);
+    nettedBySupply.set(move.fromGoalId, (nettedBySupply.get(move.fromGoalId) || 0) + move.amountCents);
+  }
+  const residualContributions = pendingContribItems
+    .map((item) => ({
+      goalId: item.goalId,
+      goalName: item.goalName,
+      allocationKind: item.allocationKind,
+      amountCents: item.amountCents - (nettedByDemand.get(`${item.goalId}|${item.allocationKind}`) || 0),
+    }))
+    .filter((item) => item.amountCents > 0);
+  const residualWithdrawals = pendingWithdrawItems
+    .map((item) => ({
+      goalId: item.goalId,
+      goalName: item.goalName,
+      amountCents: item.amountCents - (nettedBySupply.get(item.goalId) || 0),
+    }))
+    .filter((item) => item.amountCents > 0);
+
+  const sum = (items) => items.reduce((acc, item) => acc + item.amountCents, 0);
+  const pendingContributionsCents = sum(pendingContribItems);
+  const pendingWithdrawalsCents = sum(pendingWithdrawItems);
+  const nettedCents = sum(moves);
+  return {
+    month,
+    moves,
+    residualContributions,
+    residualWithdrawals,
+    totals: {
+      pendingContributionsCents,
+      pendingWithdrawalsCents,
+      nettedCents,
+      residualContributionsCents: sum(residualContributions),
+      residualWithdrawalsCents: sum(residualWithdrawals),
+    },
+    hasPending: pendingContributionsCents > 0 || pendingWithdrawalsCents > 0,
+  };
+}
+
+/**
+ * Aplica a melhor estratégia do mês em uma única gravação: compensações
+ * virtuais (sem mudar saldos dos investimentos) e o que restar de aportes
+ * e resgates reais.
+ */
+export function applyMonthStrategy(state, params, rawCtx) {
+  const ctx = checkCtx(rawCtx);
+  const month = assertMonth(params?.month, 'Mês');
+  const strategy = planMonthStrategy(state, month);
+  const { moves, residualContributions, residualWithdrawals } = strategy;
+  if (moves.length === 0 && residualContributions.length === 0 && residualWithdrawals.length === 0) {
+    throw new Error('Nenhum movimento de reserva pendente neste mês.');
+  }
+  const next = clone(state);
+  const date = endOfMonthDate(month);
+  const note = typeof params?.note === 'string' ? params.note.trim().slice(0, 160) : '';
+
+  for (const move of moves) {
+    const asset = next.assets.find((a) => a.id === move.assetId);
+    if (!asset) throw new Error('Investimento da compensação não encontrado.');
+    const target = next.goals.find((g) => g.id === move.toGoalId);
+    if (!target) throw new Error('Objetivo de destino da compensação não encontrado.');
+    const capCents = goalCapCents(target);
+    if (capCents > 0 && goalBalance(next, target.id) + move.amountCents > capCents) {
+      throw new Error(`A compensação excede o teto de "${target.name}".`);
+    }
+    const fromPosition = next.positions.find((p) => p.assetId === asset.id && p.goalId === move.fromGoalId);
+    if (!fromPosition || fromPosition.amountCents < move.amountCents) {
+      throw new Error('Saldo insuficiente na origem da compensação.');
+    }
+    fromPosition.amountCents -= move.amountCents;
+    if (fromPosition.amountCents === 0) next.positions.splice(next.positions.indexOf(fromPosition), 1);
+    const toPosition = next.positions.find((p) => p.assetId === asset.id && p.goalId === move.toGoalId);
+    if (toPosition) toPosition.amountCents += move.amountCents;
     else {
       next.positions.push({
         id: ctx.newId('pos'),
         assetId: asset.id,
-        goalId: goal.id,
-        amountCents,
+        goalId: move.toGoalId,
+        amountCents: move.amountCents,
       });
     }
-    const allocationKind = item?.allocationKind
-      || (goal.mode === 'leftover' ? 'emergency' : 'plan');
     next.events.push({
       id: ctx.newId('evt'),
-      type: 'contribution',
+      type: 'netting',
       date,
       month,
       assetId: asset.id,
-      allocations: [{ goalId: goal.id, amountCents }],
-      amountCents,
-      allocationKind,
-      source: 'month-confirmation',
-      note: typeof params?.note === 'string' ? params.note.trim().slice(0, 160) : '',
+      fromGoalId: move.fromGoalId,
+      toGoalId: move.toGoalId,
+      amountCents: move.amountCents,
+      allocationKind: move.allocationKind || 'plan',
+      note: note || 'Compensação virtual do mês',
+      source: 'month-strategy',
       createdAt: ctx.now,
     });
   }
 
-  for (const item of withdrawals) {
-    const goal = next.goals.find((g) => g.id === item?.goalId);
-    if (!goal) throw new Error('Objetivo do resgate não encontrado.');
-    const amountCents = item?.amountCents;
-    assertInt(amountCents, 'Valor do resgate');
-    if (amountCents <= 0) throw new Error('O valor do resgate deve ser maior que zero.');
-    const available = goalBalance(next, goal.id);
-    if (available < amountCents) {
-      throw new Error(`Saldo insuficiente de "${goal.name}" para resgate (disponível: ${formatBRL(available)}).`);
+  if (residualContributions.length > 0) {
+    const asset = next.assets.find((a) => a.id === params?.assetId);
+    if (!asset) throw new Error('Escolha um investimento de destino existente para os aportes restantes.');
+    for (const item of residualContributions) {
+      applyContributionItem(next, {
+        goalId: item.goalId,
+        assetId: asset.id,
+        amountCents: item.amountCents,
+        allocationKind: item.allocationKind,
+      }, { month, date, ctx, source: 'month-strategy', note });
     }
-    const drawn = drawFromGoal(next, goal.id, amountCents, date, rawCtx, {
-      reason: 'goal_overage',
-      note: `Resgate do mês ${month}`,
-    });
-    if (drawn !== amountCents) {
-      throw new Error(`Não foi possível resgatar ${formatBRL(amountCents)} de "${goal.name}".`);
-    }
+  }
+  for (const item of residualWithdrawals) {
+    applyWithdrawalItem(next, item, { month, date, rawCtx });
   }
 
   next.meta.revision += 1;

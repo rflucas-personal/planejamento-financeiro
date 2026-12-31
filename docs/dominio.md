@@ -27,6 +27,7 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 | **Aporte** | Transferência real de dinheiro para um ativo, alocada a um ou mais objetivos. Não é despesa. |
 | **Rendimento** | Variação do saldo de um ativo informada manualmente. É distribuída proporcionalmente às posições existentes. |
 | **Realocação virtual** | Mudança de rótulos entre objetivos/ativos sem alterar saldos reais. |
+| **Compensação virtual** | Casamento de um resgate pendente com um aporte pendente por realocação virtual dentro do mesmo investimento, sem resgatar nem aportar dinheiro real. |
 
 ## Dinheiro e arredondamento
 
@@ -104,6 +105,15 @@ Regras específicas do fluxo planejado:
 - Rodar a confirmação novamente calcula apenas o que está pendente; diferenças entre devido e confirmado ficam visíveis.
 - `realizedLeftoverCents` usa a receita recebida e os gastos reais, descontando aportes não-destino confirmados/pendentes e somando resgates disponíveis; não usa receita planejada.
 
+### Compensação virtual de movimentos do mês
+
+- `planMonthStrategy(state, mês)` deriva a melhor estratégia sem alterar o estado. Ela casa resgates pendentes (excesso em reserva vinculada a orçamento) com aportes pendentes (planejados, sobra e transbordo) enquanto o objetivo de origem tiver posição no investimento.
+- A compensação prioriza os maiores valores pendentes e respeita: valor do resgate pendente, valor do aporte pendente, posição do objetivo de origem no investimento e espaço até o teto do objetivo de destino. Um objetivo nunca compensa consigo mesmo.
+- Cada compensação move a posição virtual dentro do mesmo investimento (`origem → destino`) e registra um evento `netting` com investimento, origem, destino, valor e tipo do aporte (`plan`, `emergency` ou `overflow`). O saldo real do investimento não muda.
+- Para `computeAllocations`, o `netting` conta como confirmado para origem e destino e abate as pendências correspondentes, mas é neutro em caixa: não entra em `contributionsMadeCents`, `withdrawalsMadeCents`, `withdrawalsAvailableCents` nem nos totais de destino; não é despesa, receita nem transferência real.
+- O que sobrar de aportes continua sendo aporte real no investimento de destino escolhido; o que sobrar de resgates continua sendo resgate real das posições de origem. `applyMonthStrategy` aplica compensações e movimentos reais restantes em uma única gravação de estado, validando teto, posição e investimento de destino.
+- A compensação não calcula IOF nem impostos; apenas evita resgatar e aportar dinheiro real quando a origem e o destino podem ser compensados no mesmo investimento.
+
 ## Edição de lançamentos
 
 - Um lançamento real pode ser editado preservando `id`, `createdAt`, `source` e `batchId`; `updatedAt` muda. São editáveis data, descrição, valor, forma de pagamento, cartão/fatura (competência), categoria, vínculos com compra parcelada ou recorrência, marcação de reembolsável/devedor e uso de reserva.
@@ -133,3 +143,4 @@ Regras específicas do fluxo planejado:
 4. Ocorrência automática e lançamento real vinculado nunca aparecem juntos para a mesma parcela ou para a mesma recorrência no mesmo mês.
 5. Aporte não altera orçamento nem sobra; recebível quitado não altera receita.
 6. Soma das partes de um rateio proporcional = total rateado.
+7. Compensação virtual não altera o saldo do investimento; soma das posições do investimento é preservada.

@@ -18,3 +18,4 @@ Registro curto das decisões que moldam o Planejamento Financeiro. Cada ADR é i
 | [0012](0012-orcamentos-vinculados-a-reservas-e-receitas-recebidas.md) | Orçamentos vinculados a reservas e receitas recebidas | aceito |
 | [0013](0013-ocorrencias-automaticas-como-realizado.md) | Parcelas e recorrências como ocorrências automáticas realizadas | aceito |
 | [0014](0014-importacao-atualiza-valor-da-recorrencia-no-mes.md) | Importação atualiza o valor da recorrência no mês | aceito |
+| [0015](0015-compensacao-virtual-de-reservas.md) | Compensação virtual entre reservas no mês | aceito |

@@ -106,6 +106,8 @@ function allocationsTable(goalRows, m) {
     if (row.pendingContributionCents > 0) pending.push(`Aporte ${formatBRL(row.pendingContributionCents)}`);
     if (row.pendingOverflowContributionCents > 0) pending.push(`Transbordo ${formatBRL(row.pendingOverflowContributionCents)}`);
     if (row.pendingWithdrawalCents > 0) pending.push(`Resgate ${formatBRL(row.pendingWithdrawalCents)}`);
+    if (row.nettedInCents > 0) pending.push(`Compensado ${formatBRL(row.nettedInCents)}`);
+    if (row.nettedOutCents > 0) pending.push(`Compensado ${formatBRL(row.nettedOutCents)}`);
     if (row.uncoveredCents > 0) pending.push(`Descoberto ${formatBRL(row.uncoveredCents)}`);
     const pendingCell = pending.length
       ? pending.map((item) => `<span class="cell-note-line">${esc(item)}</span>`).join('')
@@ -139,7 +141,7 @@ function allocationsTable(goalRows, m) {
         <tbody>${rows}</tbody>
       </table>
     </div>
-    <p class="table-note">Aportes são transferências: entram no fluxo de caixa, mas não são despesa nem receita. ${m.faltaCents > 0 ? `Receita recebida insuficiente: falta ${esc(formatBRL(m.faltaCents))}.` : 'Sobra real após os compromissos segue para Emergência e, depois do teto, para Futura Casa.'}</p>
+    <p class="table-note">Aportes são transferências: entram no fluxo de caixa, mas não são despesa nem receita. ${m.nettedCents > 0 ? `Compensado neste mês: ${esc(formatBRL(m.nettedCents))} em realocações virtuais, sem resgate nem aporte real. ` : ''}${m.faltaCents > 0 ? `Receita recebida insuficiente: falta ${esc(formatBRL(m.faltaCents))}.` : 'Sobra real após os compromissos segue para Emergência e, depois do teto, para Futura Casa.'}</p>
   </div>`;
 }
 
@@ -461,7 +463,7 @@ export function renderMonth(state, ui) {
         id: 'allocations-title',
         title: 'Reservas e alocações do mês',
         subtitle: 'Cada orçamento pertence a uma reserva. Aportes e transbordos são calculados pelo planejado e pelo realizado.',
-        action: '<button type="button" class="btn btn-sm btn-primary" data-action="confirm-month-movements">Confirmar movimentos do mês</button>',
+        action: '<div class="row-actions"><button type="button" class="btn btn-sm btn-primary" data-action="open-month-strategy">Melhor estratégia</button><button type="button" class="btn btn-sm" data-action="confirm-month-movements">Confirmar movimentos do mês</button></div>',
       })}
       ${m.faltaCents > 0 ? `<p class="alert alert-error" role="alert" data-testid="month-shortfall">A receita recebida não cobre o plano deste mês: falta ${esc(formatBRL(m.faltaCents))}. A Emergência não recebe sobra enquanto houver falta.</p>` : ''}
       ${allocationsTable(m.goalRows, m)}

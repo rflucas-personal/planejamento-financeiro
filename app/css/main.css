@@ -1449,6 +1449,27 @@ input::placeholder, textarea::placeholder { color: #7b857f; }
   flex: 0 0 auto;
 }
 
+.strategy-summary {
+  margin-bottom: 12px;
+}
+
+.strategy-summary p + p {
+  margin-top: 4px;
+}
+
+.strategy-block {
+  margin-top: 14px;
+}
+
+.strategy-block h3 {
+  margin-bottom: 4px;
+  font-size: 0.95rem;
+}
+
+.strategy-note {
+  margin-top: 14px;
+}
+
 .dialog-foot {
   display: flex;
   justify-content: flex-end;
