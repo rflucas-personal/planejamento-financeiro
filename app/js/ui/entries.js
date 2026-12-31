@@ -5,6 +5,7 @@ import { reservedAmount, receivableSummaries } from '../core/selectors.js';
 import {
   esc, formatBRL, chip, icon, pageHead, emptyState, sectionHead, categoryTag,
 } from './components.js';
+import { inlineEntryRow } from './inline-entry.js';
 
 function enrichEntries(state) {
   const categories = new Map(state.categories.map((c) => [c.id, c]));
@@ -32,8 +33,9 @@ function enrichEntries(state) {
     });
 }
 
-function entriesTable(entries) {
+function entriesTable(entries, state, inlineEditId = null) {
   const rows = entries.map((entry) => {
+    if (inlineEditId === entry.id) return inlineEntryRow(entry, state, { showCompetence: true });
     const badges = [];
     if (entry.reimbursable) badges.push(chip('Reembolsável', 'terra'));
     if (entry.reservedCents > 0) badges.push(chip('Reserva', 'blue'));
@@ -61,7 +63,7 @@ function entriesTable(entries) {
       <td data-label="Forma">${esc(method)}</td>
       <td data-label="Valor" class="num${negative ? ' text-green-strong' : ''}">${esc(formatBRL(entry.amountCents))}</td>
       <td class="cell-actions" data-label="Ações">
-        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="edit-entry" data-id="${esc(entry.id)}" aria-label="Editar lançamento ${esc(entry.description)}" title="Editar lançamento">${icon('edit', 16)}</button>
+        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="start-inline-entry" data-id="${esc(entry.id)}" aria-label="Editar na tabela ${esc(entry.description)}" title="Editar na tabela">${icon('edit', 16)}</button>
         <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-delete-entry" data-id="${esc(entry.id)}" aria-label="Excluir lançamento ${esc(entry.description)}" title="Excluir lançamento">${icon('trash', 16)}</button>
       </td>
     </tr>`;
@@ -380,7 +382,7 @@ export function renderEntries(state, ui) {
       actions: '<button type="button" class="btn btn-sm" data-action="clear-entry-filter">Limpar filtros</button>',
     });
   } else {
-    listHtml = `${entriesTable(visible)}
+    listHtml = `${entriesTable(visible, state, ui.inlineEditEntryId)}
       <p class="table-summary">Mostrando ${visible.length} de ${all.length} lançamento(s).</p>`;
   }
 

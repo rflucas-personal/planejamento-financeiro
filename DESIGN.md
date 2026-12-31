@@ -61,7 +61,7 @@ As fontes são arquivos locais em `app/assets/fonts/`; nenhum carregamento exter
 - **Categorias:** cada categoria tem uma cor hexadecimal editável em Ajustes; onde o nome aparece em tabelas, um ponto colorido o acompanha, sempre com o nome em texto (nunca só cor).
 - **Orçamentos:** agrupados por reserva; cada linha tem nome, valor orçado, realizado, restante, previsto e barra fina. Reserva usada aparece como anotação, fora do consumo do orçamento. Estouro é textual (“excedeu R$ …”).
 - **Alocações por reserva:** tabela no Mês com saldo, planejado, realizado e pendente de cada objetivo; Emergência mostra a sobra e o transbordo. O botão “Confirmar movimentos do mês” abre diálogo com valores editáveis de aportes e resgates — transferências, não despesas.
-- **Tabelas:** cabeçalho em caixa alta pequena com `letter-spacing`, linhas de 44 px, divisórias de 1 px, números tabulares. No celular viram cartões com título, valor e metadados.
+- **Tabelas:** cabeçalho em caixa alta pequena com `letter-spacing`, linhas de 44 px, divisórias de 1 px, números tabulares. No celular viram cartões com título, valor e metadados. O lápis transforma a linha em edição inline (data, descrição, valor, categoria, reembolsável/devedor) com Salvar, Cancelar e “Mais opções” para o diálogo completo.
 - **Chips:** apenas para estado (Reembolsável, Recebido, Meta atingida, Reserva, Estimado, Duplicado). Cores semânticas com texto.
 - **Diálogos:** título em fonte display, formulário em grade de duas colunas no desktop e uma no mobile, rodapé com Cancelar e ação primária. Erros em texto vermelho acima do rodapé, com `role="alert"`.
 - **Vazio:** explica o próximo passo com até duas ações, sem ilustração decorativa.

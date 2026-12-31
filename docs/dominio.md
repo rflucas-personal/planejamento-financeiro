@@ -103,6 +103,7 @@ Regras específicas do fluxo planejado:
 ## Edição de lançamentos
 
 - Um lançamento real pode ser editado preservando `id`, `createdAt`, `source` e `batchId`; `updatedAt` muda. São editáveis data, descrição, valor, forma de pagamento, cartão/fatura (competência), categoria, vínculos com compra parcelada ou recorrência, marcação de reembolsável/devedor e uso de reserva.
+- A edição rápida na própria linha das tabelas (Mês e Movimentos) altera data, descrição, valor, categoria, reembolsável e devedor usando o mesmo comando `updateEntry`; forma de pagamento, cartão/fatura, vínculos e reserva ficam no diálogo completo (“Mais opções”).
 - A competência é recalculada pela forma de pagamento: cartão usa o mês da fatura; débito, PIX e dinheiro usam o mês da data. Trocar para forma sem cartão limpa `cardId` e o vínculo com parcela.
 - Vínculos com parcela ou recorrência são revalidados ignorando o próprio lançamento; não é permitido duplicar a mesma parcela ou a mesma recorrência no mesmo mês.
 - **Reembolsável em aberto:** o recebível existente é atualizado no lugar (valor e devedor). Desmarcar reembolsável remove o recebível em aberto; marcar cria um novo. Recebível quitado permite editar apenas campos não financeiros; alterar valor, devedor ou desmarcar reembolsável é bloqueado (é preciso desfazer a baixa antes).

@@ -7,6 +7,7 @@ import {
   esc, formatBRL, formatDateShort, monthWithCapital, chip, icon,
   pageHead, emptyState, sectionHead, monthNav, categoryTag,
 } from './components.js';
+import { inlineEntryRow } from './inline-entry.js';
 
 function progressBar({ label, value, max = 100, over = false, text = '' }) {
   const numeric = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
@@ -141,8 +142,9 @@ function allocationsTable(goalRows, m) {
   </div>`;
 }
 
-function entriesTable(entries) {
+function entriesTable(entries, state, inlineEditId = null) {
   const rows = entries.map((entry) => {
+    if (inlineEditId === entry.id) return inlineEntryRow(entry, state);
     const badges = [];
     if (entry.reimbursable) badges.push(chip('Reembolsável', 'terra'));
     if (entry.reservedCents > 0) badges.push(chip('Reserva', 'blue'));
@@ -168,7 +170,7 @@ function entriesTable(entries) {
       <td data-label="Forma">${esc(method)}</td>
       <td data-label="Valor" class="num ${negative ? 'text-green-strong' : ''}">${esc(formatBRL(entry.amountCents))}</td>
       <td class="cell-actions" data-label="Ações">
-        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="edit-entry" data-id="${esc(entry.id)}" aria-label="Editar lançamento ${esc(entry.description)}" title="Editar lançamento">${icon('edit', 16)}</button>
+        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="start-inline-entry" data-id="${esc(entry.id)}" aria-label="Editar na tabela ${esc(entry.description)}" title="Editar na tabela">${icon('edit', 16)}</button>
         <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-delete-entry" data-id="${esc(entry.id)}" aria-label="Excluir lançamento ${esc(entry.description)}" title="Excluir lançamento">${icon('trash', 16)}</button>
       </td>
     </tr>`;
@@ -239,7 +241,7 @@ export function renderMonth(state, ui) {
     });
 
   const entriesHtml = m.entries.length
-    ? entriesTable(m.entries)
+    ? entriesTable(m.entries, state, ui.inlineEditEntryId)
     : emptyState({
       title: 'Nenhum movimento neste mês',
       text: 'Lance uma despesa manualmente ou importe a fatura do cartão e os gastos em débito/PIX.',

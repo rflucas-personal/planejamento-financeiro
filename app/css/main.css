@@ -1071,12 +1071,42 @@ input::placeholder, textarea::placeholder { color: #7b857f; }
   line-height: 1.5;
 }
 
+.inline-edit-row td { vertical-align: top; }
+
+.inline-edit-row .inline-input {
+  width: 100%;
+  min-width: 0;
+  font-size: 0.86rem;
+}
+
+.inline-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 180px;
+}
+
+.inline-stack .check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+}
+
+.inline-amount {
+  max-width: 124px;
+  margin-left: auto;
+  text-align: right;
+}
+
 .table-select {
   min-height: 34px;
   padding: 4px 7px;
   font-size: 0.82rem;
   max-width: 190px;
 }
+
+.inline-edit-row .table-select { max-width: none; }
 
 /* ------------------------------------------------------------------ importação */
 
@@ -1626,6 +1656,8 @@ input::placeholder, textarea::placeholder { color: #7b857f; }
   }
   .responsive-table tbody td.num { text-align: left; white-space: normal; }
   .responsive-table tbody td.cell-actions { text-align: left; }
+  .inline-amount { max-width: none; text-align: left; margin-left: 0; }
+  .inline-stack { min-width: 0; }
   .responsive-table tbody tr:hover td { background: transparent; }
   .responsive-table .group-heading {
   display: flex;

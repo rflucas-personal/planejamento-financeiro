@@ -13,9 +13,10 @@ import {
 import { decryptBackup } from './core/backup.js';
 import { importCsv } from './core/import.js';
 import {
-  removeEntry, removePurchase, removeRecurring, setRecurringActive,
+  updateEntry, removeEntry, removePurchase, removeRecurring, setRecurringActive,
   removeCategory, removeCard, removeDebtor, removeRule, removeReceivedIncome,
 } from './core/planning.js';
+import { readInlineEntryParams } from './ui/inline-entry.js';
 import { removeGoal, removeAsset } from './core/wealth.js';
 import { computeMonth } from './core/selectors.js';
 import { renderMonth } from './ui/month.js';
@@ -121,6 +122,7 @@ const app = {
     month: readSessionMonth(),
     entriesFilter: { ...EMPTY_ENTRIES_FILTER },
     purchaseGroupByCategory: false,
+    inlineEditEntryId: null,
     importDraft: {
       kind: 'card',
       text: '',
@@ -256,6 +258,7 @@ function navigate(route) {
 
 function setMonth(month) {
   if (!isValidMonth(month)) return;
+  app.ui.inlineEditEntryId = null;
   app.ui.month = month;
   app.ui.importDraft.month = month;
   writeSessionMonth(month);
@@ -691,7 +694,41 @@ async function handleAction(action, el) {
     case 'settle-receivable':
       openSettleDialog(app, id);
       break;
+    case 'start-inline-entry': {
+      const entry = app.state.entries.find((item) => item.id === id);
+      if (!entry) {
+        toast('Lançamento não encontrado.', 'error');
+        break;
+      }
+      app.ui.inlineEditEntryId = id;
+      render();
+      const input = els.view.querySelector(`tr.inline-edit-row[data-inline-edit-id="${CSS.escape(id)}"] [data-inline-field="description"]`);
+      if (input instanceof HTMLInputElement) {
+        input.focus();
+        input.select();
+      }
+      break;
+    }
+    case 'cancel-inline-entry':
+      app.ui.inlineEditEntryId = null;
+      render();
+      break;
+    case 'save-inline-entry': {
+      const entry = app.state.entries.find((item) => item.id === id);
+      const row = els.view.querySelector(`tr[data-inline-edit-id="${CSS.escape(id)}"]`);
+      if (!entry || !(row instanceof HTMLTableRowElement)) {
+        toast('Lançamento não encontrado.', 'error');
+        break;
+      }
+      const params = readInlineEntryParams(row, entry);
+      const next = updateEntry(app.state, params, ctx);
+      app.ui.inlineEditEntryId = null;
+      commit(next, 'Lançamento atualizado.');
+      break;
+    }
     case 'edit-entry':
+      app.ui.inlineEditEntryId = null;
+      render();
       openEntryDialog(app, { entryId: id });
       break;
     case 'ask-delete-entry':
@@ -944,6 +981,13 @@ document.addEventListener('click', (event) => {
 document.addEventListener('change', (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
+
+  if (target instanceof HTMLInputElement && target.matches('[data-inline-field="reimbursable"]')) {
+    const row = target.closest('[data-inline-edit-id]');
+    const debtor = row?.querySelector('[data-inline-field="debtorId"]');
+    if (debtor instanceof HTMLElement) debtor.hidden = !target.checked;
+    return;
+  }
 
   if (target.id === 'import-file' && target instanceof HTMLInputElement) {
     const file = target.files?.[0];
