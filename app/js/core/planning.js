@@ -332,6 +332,7 @@ function buildRecurring(next, params, ctx, id = null, createdAt = null) {
     startMonth,
     endMonth,
     active,
+    skippedMonths: [],
     createdAt: createdAt || ctx.now,
   };
 }
@@ -351,6 +352,7 @@ export function updateRecurring(state, params, rawCtx) {
   if (idx === -1) throw new Error('Recorrência não encontrada.');
   const existing = next.recurring[idx];
   const built = buildRecurring(next, { ...existing, ...params }, ctx, existing.id, existing.createdAt);
+  built.skippedMonths = Array.isArray(existing.skippedMonths) ? [...existing.skippedMonths] : [];
   next.recurring[idx] = built;
   return touch(next, ctx);
 }
@@ -419,6 +421,7 @@ export function addPurchase(state, params, rawCtx) {
     cardId: card.id,
     categoryId: category.id,
     matchKey: normalizeDescriptionForMatch(description),
+    skippedInstallments: [],
     createdAt: ctx.now,
   });
   return touch(next, ctx);
@@ -434,6 +437,37 @@ export function removePurchase(state, params, rawCtx) {
   const next = clone(state);
   next.purchases = next.purchases.filter((p) => p.id !== purchase.id);
   return touch(next, ctx);
+}
+
+export function skipAutoOccurrence(state, params, rawCtx) {
+  const ctx = checkCtx(rawCtx);
+  const kind = params?.kind;
+  const next = clone(state);
+  if (kind === 'purchase') {
+    const purchase = next.purchases.find((p) => p.id === params?.purchaseId);
+    if (!purchase) throw new Error('Compra parcelada não encontrada.');
+    const n = params?.installmentNumber;
+    assertInt(n, 'Número da parcela');
+    if (n < 1 || n > purchase.installmentCount) throw new Error('Número de parcela fora do cronograma da compra.');
+    if (next.entries.some((e) => e.purchaseId === purchase.id && e.installmentNumber === n)) {
+      throw new Error('Esta parcela já tem lançamento real vinculado. Exclua o lançamento em vez da ocorrência automática.');
+    }
+    const existing = Array.isArray(purchase.skippedInstallments) ? purchase.skippedInstallments : [];
+    purchase.skippedInstallments = [...new Set([...existing, n])].sort((a, b) => a - b);
+    return touch(next, ctx);
+  }
+  if (kind === 'recurring') {
+    const recurring = next.recurring.find((r) => r.id === params?.recurringId);
+    if (!recurring) throw new Error('Recorrência não encontrada.');
+    const month = assertMonth(params?.month, 'Mês');
+    if (next.entries.some((e) => e.recurringId === recurring.id && e.competenceMonth === month)) {
+      throw new Error('Esta recorrência já tem lançamento real vinculado neste mês. Exclua o lançamento em vez da ocorrência automática.');
+    }
+    const existing = Array.isArray(recurring.skippedMonths) ? recurring.skippedMonths : [];
+    recurring.skippedMonths = [...new Set([...existing, month])].sort();
+    return touch(next, ctx);
+  }
+  throw new Error('Tipo de ocorrência automática inválido.');
 }
 
 // --------------------------------------------------------------- lançamentos
@@ -639,6 +673,30 @@ export function addEntry(state, params, rawCtx) {
   if (normalized.recurringId) entry.recurringId = normalized.recurringId;
   applyEntryReserveUses(next, entry, params?.reserveUses, rawCtx);
   next.entries.push(entry);
+  if (entry.purchaseId) {
+    const purchase = next.purchases.find((p) => p.id === entry.purchaseId);
+    if (purchase && purchase.categoryId !== entry.categoryId) {
+      purchase.categoryId = entry.categoryId;
+      for (const sibling of next.entries) {
+        if (sibling.id !== entry.id && sibling.purchaseId === purchase.id) {
+          sibling.categoryId = entry.categoryId;
+          sibling.updatedAt = ctx.now;
+        }
+      }
+    }
+  }
+  if (entry.recurringId) {
+    const recurring = next.recurring.find((r) => r.id === entry.recurringId);
+    if (recurring && recurring.categoryId !== entry.categoryId) {
+      recurring.categoryId = entry.categoryId;
+      for (const sibling of next.entries) {
+        if (sibling.id !== entry.id && sibling.recurringId === recurring.id) {
+          sibling.categoryId = entry.categoryId;
+          sibling.updatedAt = ctx.now;
+        }
+      }
+    }
+  }
   syncReceivable(next, entry, ctx);
   return touch(next, ctx);
 }
@@ -651,6 +709,7 @@ export function updateEntry(state, params, rawCtx) {
   const entry = next.entries[idx];
   const previousCategoryId = entry.categoryId;
   const previousPurchaseId = entry.purchaseId || null;
+  const previousRecurringId = entry.recurringId || null;
   const normalized = validateEntryPayload(next, params, entry.id);
   const existingRec = next.receivables.find((r) => r.entryId === entry.id);
   if (existingRec?.settled) {
@@ -691,6 +750,18 @@ export function updateEntry(state, params, rawCtx) {
     if (purchase) purchase.categoryId = entry.categoryId;
     for (const sibling of next.entries) {
       if (sibling.id !== entry.id && sibling.purchaseId === entry.purchaseId) {
+        sibling.categoryId = entry.categoryId;
+        sibling.updatedAt = ctx.now;
+      }
+    }
+  }
+  // Reclassificar uma ocorrência real de recorrência também atualiza o modelo
+  // para que as ocorrências automáticas dos outros meses herdem a categoria.
+  if (entry.recurringId && entry.recurringId === previousRecurringId && entry.categoryId !== previousCategoryId) {
+    const recurring = next.recurring.find((r) => r.id === entry.recurringId);
+    if (recurring) recurring.categoryId = entry.categoryId;
+    for (const sibling of next.entries) {
+      if (sibling.id !== entry.id && sibling.recurringId === entry.recurringId) {
         sibling.categoryId = entry.categoryId;
         sibling.updatedAt = ctx.now;
       }

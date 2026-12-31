@@ -4,7 +4,7 @@ import { makeCtx } from './helpers.js';
 import { createEmptyState } from '../../app/js/core/model.js';
 import { addCard, addDebtor, addRule, addPurchase, addRecurring, addEntry } from '../../app/js/core/planning.js';
 import { previewImport, importCsv, parseCsv } from '../../app/js/core/import.js';
-import { collectForecast, computeMonth, receivableSummaries } from '../../app/js/core/selectors.js';
+import { computeMonth, receivableSummaries } from '../../app/js/core/selectors.js';
 
 function baseState() {
   const ctx = makeCtx();
@@ -70,12 +70,13 @@ test('fatura de cartão: classificação por regra mais longa, parcelamento e si
   assert.equal(next.importBatches[0].fileName, 'fatura-teste.csv');
   assert.equal(next.importBatches[0].fingerprints.length, 3);
 
-  // Parcela 2 já foi lançada; previsão começa na 3, em setembro.
-  assert.equal(collectForecast(next, '2026-08').length, 0);
-  assert.equal(collectForecast(next, '2026-09').length, 1);
-  assert.equal(collectForecast(next, '2026-09')[0].installmentNumber, 3);
-  assert.equal(collectForecast(next, '2026-12')[0].installmentNumber, 6);
-  assert.equal(collectForecast(next, '2027-01').length, 0);
+  // Parcela 2 já foi lançada; as parcelas automáticas começam na 3, em setembro.
+  const sepAuto = computeMonth(next, '2026-09').entries;
+  assert.equal(sepAuto.length, 1);
+  assert.equal(sepAuto[0].auto, true);
+  assert.equal(sepAuto[0].installmentNumber, 3);
+  assert.equal(computeMonth(next, '2026-12').entries[0].installmentNumber, 6);
+  assert.equal(computeMonth(next, '2027-01').entries.length, 0);
   const m = computeMonth(next, '2026-08');
   assert.equal(m.entries.length, 3);
   assert.equal(m.cardInvoices[0].totalCents, 15490);
@@ -150,10 +151,12 @@ test('importação de faturas seguintes vincula a parcela à compra existente', 
   assert.equal(state.purchases.length, 1);
   assert.equal(state.purchases[0].firstInvoiceMonth, '2026-07');
   assert.equal(state.purchases[0].forecastFromMonth, '2026-09');
-  assert.equal(collectForecast(state, '2026-07').length, 0);
-  assert.equal(collectForecast(state, '2026-08').length, 0);
-  assert.equal(collectForecast(state, '2026-09')[0].installmentNumber, 3);
-  assert.equal(collectForecast(state, '2026-10')[0].installmentNumber, 4);
+  assert.equal(computeMonth(state, '2026-07').entries.length, 0);
+  assert.equal(computeMonth(state, '2026-08').entries.length, 1);
+  assert.equal(computeMonth(state, '2026-08').entries[0].auto, false);
+  assert.equal(computeMonth(state, '2026-09').entries[0].auto, true);
+  assert.equal(computeMonth(state, '2026-09').entries[0].installmentNumber, 3);
+  assert.equal(computeMonth(state, '2026-10').entries[0].installmentNumber, 4);
 
   const csv2 = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-15,Loja Exemplo 03/04,-5000,3,4\n';
   const p2 = previewImport(state, { kind: 'card', text: csv2, month: '2026-09', cardId }, ctx);
@@ -164,9 +167,12 @@ test('importação de faturas seguintes vincula a parcela à compra existente', 
   const second = state.entries.find((e) => e.installmentNumber === 3);
   assert.equal(second.purchaseId, state.purchases[0].id);
   assert.match(p2.rows[0].action, /Vincula à compra/);
-  assert.equal(collectForecast(state, '2026-09').length, 0);
-  assert.equal(collectForecast(state, '2026-10').length, 1);
-  assert.equal(collectForecast(state, '2026-10')[0].installmentNumber, 4);
+  const sepEntries = computeMonth(state, '2026-09').entries;
+  assert.equal(sepEntries.length, 1);
+  assert.equal(sepEntries[0].auto, false);
+  assert.equal(computeMonth(state, '2026-10').entries.length, 1);
+  assert.equal(computeMonth(state, '2026-10').entries[0].auto, true);
+  assert.equal(computeMonth(state, '2026-10').entries[0].installmentNumber, 4);
 
   const p2again = previewImport(state, { kind: 'card', text: csv2, month: '2026-09', cardId }, ctx);
   assert.equal(p2again.summary.duplicateCount, 1);
@@ -186,8 +192,12 @@ test('importação vincula parcela a uma compra manual existente', () => {
   assert.equal(preview.nextState.purchases.length, 1);
   assert.equal(preview.nextState.entries[0].purchaseId, manualId);
   assert.equal(preview.nextState.entries[0].installmentNumber, 3);
-  assert.equal(collectForecast(preview.nextState, '2026-09').length, 0);
-  assert.equal(collectForecast(preview.nextState, '2026-10').length, 1);
+  const sep = computeMonth(preview.nextState, '2026-09').entries;
+  assert.equal(sep.length, 1);
+  assert.equal(sep[0].auto, false);
+  const oct = computeMonth(preview.nextState, '2026-10').entries;
+  assert.equal(oct.length, 1);
+  assert.equal(oct[0].auto, true);
 });
 
 test('débito/PIX/dinheiro usa o mês da data, regra ou categoria padrão e sinais', () => {
@@ -289,7 +299,7 @@ test('cabeçalho, cartão, mês, forma e linha vazia são validados', () => {
   assert.equal(quotedComma.rows[0].description, 'Loja; Exemplo');
 });
 
-test('previsões de parcelas e recorrências aparecem como movimentos previstos do mês', () => {
+test('parcelas e recorrências automáticas entram como realizadas do mês', () => {
   let { s, ctx, cardId } = baseState();
   s = addPurchase(s, {
     description: 'Parcelado Exemplo', totalCents: 30000, installmentCount: 3,
@@ -300,23 +310,23 @@ test('previsões de parcelas e recorrências aparecem como movimentos previstos 
     method: 'card', cardId, day: 10, startMonth: '2026-09',
   }, ctx);
   const m = computeMonth(s, '2026-09');
-  assert.equal(m.entries.length, 0);
-  assert.equal(m.projectedEntries.length, 2);
-  assert.equal(m.projectedEntries.every((entry) => entry.projected && entry.competenceMonth === '2026-09'), true);
-  const purchaseEntry = m.projectedEntries.find((entry) => entry.forecastKind === 'installment');
+  assert.equal(m.entries.length, 2);
+  assert.equal(m.entries.every((entry) => entry.auto && entry.competenceMonth === '2026-09'), true);
+  const purchaseEntry = m.entries.find((entry) => entry.autoKind === 'installment');
   assert.equal(purchaseEntry.description, 'Parcelado Exemplo (1/3)');
   assert.equal(purchaseEntry.categoryId, 'cat-casa');
   assert.equal(purchaseEntry.amountCents, 10000);
   assert.equal(purchaseEntry.installmentNumber, 1);
   assert.equal(purchaseEntry.installmentTotal, 3);
-  const recurringEntry = m.projectedEntries.find((entry) => entry.forecastKind === 'recurring');
+  const recurringEntry = m.entries.find((entry) => entry.autoKind === 'recurring');
   assert.equal(recurringEntry.description, 'Assinatura Exemplo');
   assert.equal(recurringEntry.categoryId, 'cat-lazer');
   assert.equal(recurringEntry.amountCents, 2990);
   assert.equal(recurringEntry.date, '2026-09-10');
-  // Continuam sendo previsão: não entram no realizado nem no orçamento como gasto real.
-  assert.equal(m.salarySpentTotalCents, 0);
-  assert.equal(m.domesticSpentTotalCents, 0);
+  // Já entram no realizado e no orçamento consumido.
+  assert.equal(m.salarySpentTotalCents, 12990);
+  assert.equal(m.domesticSpentTotalCents, 12990);
+  assert.equal(m.autoTotalCents, 12990);
 });
 
 test('importação futura reconhece parcela e recorrência existentes, mantém a categoria e não duplica', () => {
@@ -358,8 +368,8 @@ test('importação futura reconhece parcela e recorrência existentes, mantém a
   assert.equal(parcEntry.purchaseId, next.purchases[0].id);
   assert.equal(parcEntry.installmentNumber, 2);
   assert.equal(parcEntry.categoryId, 'cat-casa');
-  assert.equal(collectForecast(next, '2026-09').length, 0);
-  const octoberInstallments = collectForecast(next, '2026-10').filter((item) => item.kind === 'installment');
+  assert.equal(computeMonth(next, '2026-09').entries.some((entry) => entry.auto), false);
+  const octoberInstallments = computeMonth(next, '2026-10').entries.filter((entry) => entry.auto && entry.autoKind === 'installment');
   assert.equal(octoberInstallments.length, 1);
   assert.equal(octoberInstallments[0].installmentNumber, 3);
 
@@ -399,7 +409,7 @@ test('importação de débito/PIX reconhece recorrência existente e mantém a c
   const next = preview.nextState;
   assert.equal(next.entries[0].recurringId, next.recurring[0].id);
   assert.equal(next.entries[0].categoryId, 'cat-casa');
-  assert.equal(collectForecast(next, '2026-08').some((item) => item.kind === 'recurring'), false);
+  assert.equal(computeMonth(next, '2026-08').entries.some((entry) => entry.auto && entry.recurringId === next.recurring[0].id), false);
   const again = previewImport(next, { kind: 'cash', text: csv, defaultCategoryId: 'cat-outros' }, ctx);
   assert.equal(again.summary.newCount, 0);
   assert.equal(again.summary.duplicateCount, 1);
@@ -464,6 +474,6 @@ test('override de categoria em parcela importada propaga para a compra e parcela
   assert.equal(next.purchases.find((p) => p.id === purchaseId).categoryId, 'cat-lazer');
   assert.equal(next.entries.find((e) => e.installmentNumber === 1).categoryId, 'cat-lazer');
   assert.equal(next.entries.find((e) => e.installmentNumber === 2).categoryId, 'cat-lazer');
-  const october = collectForecast(next, '2026-10').find((item) => item.kind === 'installment');
+  const october = computeMonth(next, '2026-10').entries.find((entry) => entry.auto && entry.autoKind === 'installment');
   assert.equal(october.categoryId, 'cat-lazer');
 });

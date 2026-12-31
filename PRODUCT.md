@@ -16,8 +16,8 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 
 - A renda do mês é planejada e pode ter mais de uma linha (salário, salário de outra pessoa, extras).
 - Despesas de cartão pertencem ao mês de vencimento da fatura. Débito, PIX e dinheiro pertencem ao mês da data.
-- Compras parceladas são fatos únicos com cronograma. A fatura importada baixa a previsão daquela parcela.
-- Gastos recorrentes previsíveis ocupam o orçamento da categoria; não são um segundo orçamento.
+- Compras parceladas são fatos únicos com cronograma; cada parcela entra automaticamente como gasto realizado no mês da fatura.
+- Gastos recorrentes previsíveis geram ocorrências automáticas realizadas e ocupam o orçamento da categoria; não são um segundo orçamento.
 - Compras feitas para outras pessoas ou para o Ateliê Bonjour são reembolsáveis: ficam fora do orçamento doméstico e viram valores a receber. O recebimento não é receita.
 - Reservas são objetivos com meta. Aportes param ao atingir a meta. Gastos podem usar a reserva; se faltar saldo, o restante é despesa do mês.
 - Investimentos têm saldo atualizado manualmente. Posições virtuais distribuem o ativo entre objetivos; rendimento é proporcional; realocação virtual não move dinheiro real.
@@ -25,13 +25,13 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 
 ## Capacidades da versão 1.0
 
-- Mês: receitas planejadas e recebidas, orçamentos por categoria agrupados por reserva, aportes planejados, realizado, previsto, sobra e alocações por objetivo; totais mostram planejado e realizado lado a lado; movimentos do mês têm filtros no cabeçalho (data, descrição, categoria, forma/cartão, situação) e ordenação por coluna.
+- Mês: receitas planejadas e recebidas, orçamentos por categoria agrupados por reserva, aportes planejados, realizado (incluindo parcelas e recorrências automáticas), sobra e alocações por objetivo; totais mostram planejado e realizado lado a lado; movimentos do mês têm filtros no cabeçalho (data, descrição, categoria, forma/cartão, situação) e ordenação por coluna; ocorrências automáticas podem ser excluídas pontualmente.
 - Reservas ligadas a orçamentos: Capital de Giro cobre excessos do dia a dia, Viagem desconta gastos do aporte, Emergência recebe a sobra até o teto e transborda para Futura Casa; aportes e resgates são transferências editáveis e confirmáveis.
 - Categorias com cor própria e marcador visual nas tabelas; regras de classificação reutilizáveis na importação.
 - Lançamentos manuais de despesas e estornos, com forma de pagamento, vínculo opcional a parcela/recorrente, reembolsável e uso de reserva; edição inline nas tabelas de Mês e Movimentos, edição completa em diálogo e exclusão de lançamentos já inseridos; reclassificar uma parcela atualiza a compra parcelada e todas as parcelas futuras.
-- Movimentos: busca e filtros combináveis por competência, categoria, cartão, forma de pagamento, reembolsável, tipo (despesa/crédito) e devedor; parcelas e recorrências aparecem como movimentos previstos do mês, com botão Lançar.
+- Movimentos: busca e filtros combináveis por competência, categoria, cartão, forma de pagamento, reembolsável, tipo (despesa/crédito) e devedor; parcelas e recorrências aparecem como movimentos realizados automáticos do mês, sem botão de lançar, e podem ser excluídas no mês se o gasto mudar ou não acontecer.
 - Importação futura reconhece parcelas e recorrências existentes, mantém a categoria e marca a mesma movimentação como duplicada em vez de criar outra.
-- Compromissos: compras parceladas em lista (agrupável por categoria) e despesas recorrentes; projeção dos próximos meses.
+- Compromissos: compras parceladas em lista (agrupável por categoria), despesas recorrentes e ocorrências automáticas do mês; projeção dos próximos meses já com parcelas e recorrências no realizado.
 - Importação de fatura de cartão e de débito/PIX/dinheiro, com regras de classificação, deduplicação e criação/vínculo de parcelamentos.
 - Reembolsáveis: devedores, recebíveis, baixa integral e resumo de valores em aberto.
 - Reservas: objetivos, metas, aportes, resgates, atualização de saldo, rendimento proporcional, realocação e uso em despesas.
@@ -45,7 +45,7 @@ Backend, login, nuvem, sincronização multi-dispositivo, conciliação de saldo
 ## Princípios de produto
 
 1. **Decidir, não só mostrar.** A tela Mês responde o que fazer com o dinheiro que entra.
-2. **Planejado, realizado e previsto são camadas distintas.** Nunca somar sem rótulo.
+2. **Planejado, realizado e automático são camadas explícitas.** Nunca somar sem rótulo.
 3. **Uma fonte de verdade por conceito.** Categoria não é orçamento; orçamento não é reserva; recebível não é receita.
 4. **O sistema deriva o que dá para derivar.** Parcelas futuras, faltantes, totais e rendimento proporcional.
 5. **Privacidade por padrão.** O que é local não vaza por conveniência.

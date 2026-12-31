@@ -8,17 +8,16 @@ import {
 } from './storage.js';
 import { createDemoState } from './core/demo.js';
 import {
-  addMonths, isValidMonth, localMonthFromInstant, localDateFromInstant,
+  addMonths, isValidMonth, localMonthFromInstant, localDateFromInstant, monthWithCapital,
 } from './core/month.js';
 import { decryptBackup } from './core/backup.js';
 import { importCsv } from './core/import.js';
 import {
-  updateEntry, removeEntry, removePurchase, removeRecurring, setRecurringActive,
+  updateEntry, removeEntry, removePurchase, removeRecurring, setRecurringActive, skipAutoOccurrence,
   removeCategory, removeCard, removeDebtor, removeRule, removeReceivedIncome,
 } from './core/planning.js';
 import { readInlineEntryParams } from './ui/inline-entry.js';
 import { removeGoal, removeAsset } from './core/wealth.js';
-import { computeMonth } from './core/selectors.js';
 import { renderMonth } from './ui/month.js';
 import { renderEntries } from './ui/entries.js';
 import { renderImport, importParamsFromDraft } from './ui/import.js';
@@ -411,114 +410,6 @@ els.dialog.addEventListener('click', async (event) => {
 
 // ------------------------------------------------------------------ ações da tela
 
-function dateInMonth(month, day) {
-  const [year, m] = month.split('-').map(Number);
-  const last = new Date(Date.UTC(year, m, 0)).getUTCDate();
-  const d = Math.min(Math.max(1, Number(day) || 1), last);
-  return `${month}-${String(d).padStart(2, '0')}`;
-}
-
-function openLaunchForecast(sourceId, month = app.ui.month) {
-  const items = computeMonth(app.state, month).forecastItems;
-  const item = items.find((i) => i.sourceId === sourceId);
-  if (!item) {
-    toast('Previsão não encontrada. Atualize a tela.', 'error');
-    return;
-  }
-  if (item.kind === 'installment') {
-    const purchase = app.state.purchases.find((p) => p.id === item.purchaseId);
-    if (!purchase) {
-      toast('Compra parcelada não encontrada.', 'error');
-      return;
-    }
-    openEntryDialog(app, {
-      dialogTitle: 'Lançar parcela',
-      submitLabel: 'Adicionar lançamento',
-      method: 'card',
-      cardId: purchase.cardId,
-      categoryId: purchase.categoryId,
-      invoiceMonth: addMonths(purchase.firstInvoiceMonth, item.installmentNumber - 1),
-      purchaseId: purchase.id,
-      description: `${purchase.description} (${item.installmentNumber}/${item.installmentTotal})`,
-      amountCents: item.amountCents,
-      date: item.date,
-    });
-    return;
-  }
-  if (item.kind === 'recurring') {
-    const recurring = app.state.recurring.find((r) => r.id === item.recurringId);
-    if (!recurring) {
-      toast('Recorrência não encontrada.', 'error');
-      return;
-    }
-    openEntryDialog(app, {
-      dialogTitle: 'Lançar recorrência',
-      submitLabel: 'Adicionar lançamento',
-      method: recurring.method,
-      cardId: recurring.cardId || '',
-      invoiceMonth: month,
-      categoryId: recurring.categoryId,
-      recurringId: recurring.id,
-      description: recurring.description,
-      amountCents: recurring.amountCents,
-      date: item.date || dateInMonth(month, recurring.day),
-    });
-  }
-}
-
-function openLaunchPurchase(id) {
-  const purchase = app.state.purchases.find((p) => p.id === id);
-  if (!purchase) {
-    toast('Compra parcelada não encontrada.', 'error');
-    return;
-  }
-  const linked = new Set(
-    app.state.entries.filter((e) => e.purchaseId === purchase.id).map((e) => e.installmentNumber),
-  );
-  let nextNumber = null;
-  for (let n = 1; n <= purchase.installmentCount; n++) {
-    if (!linked.has(n)) {
-      nextNumber = n;
-      break;
-    }
-  }
-  if (nextNumber === null) {
-    toast('Todas as parcelas desta compra já foram lançadas.', 'info');
-    return;
-  }
-  openEntryDialog(app, {
-    dialogTitle: 'Lançar próxima parcela',
-    submitLabel: 'Adicionar lançamento',
-    method: 'card',
-    cardId: purchase.cardId,
-    categoryId: purchase.categoryId,
-    invoiceMonth: addMonths(purchase.firstInvoiceMonth, nextNumber - 1),
-    purchaseId: purchase.id,
-    description: `${purchase.description} (${nextNumber}/${purchase.installmentCount})`,
-    amountCents: purchase.installmentAmounts[nextNumber - 1],
-  });
-}
-
-function openLaunchRecurring(id) {
-  const recurring = app.state.recurring.find((r) => r.id === id);
-  if (!recurring) {
-    toast('Recorrência não encontrada.', 'error');
-    return;
-  }
-  openEntryDialog(app, {
-    dialogTitle: 'Lançar recorrência',
-    submitLabel: 'Adicionar lançamento',
-    method: recurring.method,
-    cardId: recurring.cardId || '',
-    invoiceMonth: app.ui.month,
-    categoryId: recurring.categoryId,
-    recurringId: recurring.id,
-    description: recurring.description,
-    amountCents: recurring.amountCents,
-    date: dateInMonth(app.ui.month, recurring.day),
-  });
-}
-
 function confirmRemoveEntry(id) {
   const entry = app.state.entries.find((e) => e.id === id);
   if (!entry) {
@@ -683,15 +574,46 @@ async function handleAction(action, el) {
     case 'edit-recurring':
       openRecurringDialog(app, id);
       break;
-    case 'launch-forecast':
-      openLaunchForecast(el.dataset.sourceId || '', el.dataset.month || app.ui.month);
+    case 'ask-skip-auto-occurrence': {
+      const kind = el.dataset.kind;
+      if (kind === 'purchase' || kind === 'installment') {
+        const purchase = app.state.purchases.find((item) => item.id === el.dataset.purchaseId);
+        if (!purchase) {
+          toast('Compra parcelada não encontrada.', 'error');
+          break;
+        }
+        const installmentNumber = Number(el.dataset.installmentNumber);
+        const description = `${purchase.description} (${installmentNumber}/${purchase.installmentCount})`;
+        confirmAction(app, {
+          title: 'Excluir ocorrência automática',
+          message: `Excluir a parcela “${description}” do cronograma? Ela deixa de contar como gasto realizado.`,
+          confirmLabel: 'Excluir ocorrência',
+          danger: true,
+          onConfirm: () => {
+            const next = skipAutoOccurrence(app.state, { kind: 'purchase', purchaseId: purchase.id, installmentNumber }, ctx);
+            commit(next, 'Parcela automática excluída.');
+          },
+        });
+      } else if (kind === 'recurring') {
+        const recurring = app.state.recurring.find((item) => item.id === el.dataset.recurringId);
+        if (!recurring) {
+          toast('Recorrência não encontrada.', 'error');
+          break;
+        }
+        const month = el.dataset.month || app.ui.month;
+        confirmAction(app, {
+          title: 'Excluir ocorrência automática',
+          message: `Excluir a ocorrência de “${recurring.description}” em ${monthWithCapital(month)}? A recorrência continua ativa nos outros meses.`,
+          confirmLabel: 'Excluir ocorrência',
+          danger: true,
+          onConfirm: () => {
+            const next = skipAutoOccurrence(app.state, { kind: 'recurring', recurringId: recurring.id, month }, ctx);
+            commit(next, 'Ocorrência automática excluída.');
+          },
+        });
+      }
       break;
-    case 'launch-purchase':
-      openLaunchPurchase(id);
-      break;
-    case 'launch-recurring':
-      openLaunchRecurring(id);
-      break;
+    }
     case 'toggle-recurring': {
       const recurring = app.state.recurring.find((r) => r.id === id);
       if (!recurring) {

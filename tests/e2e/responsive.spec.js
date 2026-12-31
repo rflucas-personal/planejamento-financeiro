@@ -155,9 +155,9 @@ test.describe('celular 390×844', () => {
 test('mês selecionado é efêmero e a rota fica na URL', async ({ page }) => {
   await openAppAt(page, '#/compromissos');
   await expect(page.locator('#view')).toHaveAttribute('data-route', 'compromissos');
-  await expect(page.locator('#forecast-title')).toHaveText('Previstos em Agosto de 2026');
+  await expect(page.locator('#auto-title')).toHaveText('Automáticos em Agosto de 2026');
   await page.getByRole('button', { name: 'Próximo mês' }).click();
-  await expect(page.locator('#forecast-title')).toHaveText('Previstos em Setembro de 2026');
+  await expect(page.locator('#auto-title')).toHaveText('Automáticos em Setembro de 2026');
   expect(page.url()).toContain('#/compromissos');
   const sessionMonth = await page.evaluate(() => sessionStorage.getItem('planejamento-financeiro:month'));
   expect(sessionMonth).toBe('2026-09');

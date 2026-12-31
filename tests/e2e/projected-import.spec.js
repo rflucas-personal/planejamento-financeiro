@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { openApp, waitSaved, gotoRoute, createCard } from './helpers.js';
 
-test('parcelas e recorrências aparecem como previstos; importação futura vincula e não duplica', async ({ page }) => {
+test('parcelas e recorrências automáticas entram no realizado; importação futura vincula e não duplica', async ({ page }) => {
   await openApp(page);
   await createCard(page, 'Cartão Teste');
   await gotoRoute(page, 'compromissos');
@@ -31,30 +31,34 @@ test('parcelas e recorrências aparecem como previstos; importação futura vinc
   await expect(page.locator('#app-dialog')).toBeHidden();
   await waitSaved(page);
 
-  // Setembro mostra os dois como movimentações previstas.
+  // Setembro já mostra os dois como movimentações realizadas automáticas.
   await gotoRoute(page, 'mes');
   await page.getByRole('button', { name: 'Próximo mês' }).click();
   await expect(page.locator('#view .page-head h1')).toHaveText('Setembro de 2026');
   const septEntries = page.locator('section[aria-labelledby="entries-title"]');
-  await expect(septEntries.locator('[data-testid="projected-entry"]')).toHaveCount(2);
+  await expect(septEntries.locator('[data-testid="auto-entry"]')).toHaveCount(2);
   await expect(septEntries).toContainText('Loja Parcelada (2/3)');
   await expect(septEntries).toContainText('Streaming Teste');
-  await expect(septEntries).toContainText('Previsto');
+  await expect(septEntries).toContainText('Automático');
   await expect(septEntries).toContainText('Casa');
   await expect(septEntries).toContainText('Lazer');
-  await expect(page.locator('[data-testid="summary-budgets-forecast"]')).toContainText('R$ 129,90');
+  await expect(page.locator('[data-testid="summary-budgets-auto"]')).toContainText('R$ 129,90');
+  await expect(page.locator('[data-testid="summary-budgets-realized"]')).toContainText('R$ 129,90');
+  await expect(septEntries.getByRole('button', { name: 'Lançar' })).toHaveCount(0);
+  await expect(page.locator('section[aria-labelledby="budgets-title"] .budget-row', { hasText: 'Casa' })).toContainText('R$ 100,00');
 
-  // Também aparecem como movimentos previstos na tela Lançamentos ao filtrar setembro.
+  // Também aparecem em Lançamentos ao filtrar setembro.
   await gotoRoute(page, 'lancamentos');
   await page.locator('#entries-month').selectOption('2026-09');
   await page.locator('#entries-filter').getByRole('button', { name: 'Filtrar', exact: true }).click();
   const movements = page.locator('section[aria-labelledby="all-entries-title"]');
-  await expect(movements.locator('[data-testid="projected-entry"]')).toHaveCount(2);
+  await expect(movements.locator('[data-testid="auto-entry"]')).toHaveCount(2);
   await expect(movements).toContainText('Loja Parcelada (2/3)');
-  await expect(movements).toContainText('Previsto');
+  await expect(movements).toContainText('Streaming Teste');
+  await expect(movements).toContainText('Automático');
 
-  // Fatura de setembro traz a mesma parcela e a mesma recorrência; deve vincular,
-  // manter a categoria e não criar previsão duplicada.
+  // Fatura de setembro traz a mesma parcela e a mesma recorrência; os lançamentos
+  // reais substituem as ocorrências automáticas, sem duplicar, mantendo a categoria.
   await gotoRoute(page, 'importar');
   const septCsv = `data,descricao,valor_centavos,parcela,parcelas
 2026-08-10,Streaming Teste,-2990,,
@@ -75,7 +79,7 @@ test('parcelas e recorrências aparecem como previstos; importação futura vinc
   await gotoRoute(page, 'mes');
   await expect(page.locator('#view .page-head h1')).toHaveText('Setembro de 2026');
   const afterImport = page.locator('section[aria-labelledby="entries-title"]');
-  await expect(afterImport.locator('[data-testid="projected-entry"]')).toHaveCount(0);
+  await expect(afterImport.locator('[data-testid="auto-entry"]')).toHaveCount(0);
   await expect(afterImport.locator('tbody tr')).toHaveCount(2);
   await expect(afterImport).toContainText('Loja Parcelada 02/03');
   await expect(afterImport).toContainText('Streaming Teste');
@@ -83,7 +87,7 @@ test('parcelas e recorrências aparecem como previstos; importação futura vinc
   const streamingRow = afterImport.locator('tbody tr', { hasText: 'Streaming Teste' });
   await expect(purchaseRow).toContainText('Casa');
   await expect(streamingRow).toContainText('Lazer');
-  await expect(streamingRow).not.toContainText('Previsto');
+  await expect(streamingRow).not.toContainText('Automático');
 
   // Outro arquivo com datas diferentes, mas mesma parcela/recorrência: identifica
   // como a mesma movimentação, com a categoria existente, e não importa de novo.

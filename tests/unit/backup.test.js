@@ -8,7 +8,7 @@ import {
   BACKUP_FORMAT, KDF_ITERATIONS,
 } from '../../app/js/core/backup.js';
 import { createDemoState } from '../../app/js/core/demo.js';
-import { computeMonth, collectForecast } from '../../app/js/core/selectors.js';
+import { computeMonth } from '../../app/js/core/selectors.js';
 import { assetAllocated, goalBalance } from '../../app/js/core/wealth.js';
 
 test('backup criptografado por senha: exporta, decifra e rejeita senha errada', async () => {
@@ -112,21 +112,21 @@ test('dados de demonstração são sintéticos, coerentes e exercitam todas as r
   assert.equal(m.budgetsTotalCents, 490000);
   assert.equal(m.effectiveContributionsCents, 165000);
   assert.equal(m.plannedLeftoverCents, 205000);
-  // A primeira parcela do Notebook já está lançada; no mês corrente restam recorrências.
-  assert.equal(m.forecastInstallmentsCents, 0);
-  assert.equal(m.forecastRecurringCents > 0, true);
+  // A primeira parcela do Notebook já está lançada; no mês corrente as recorrências são automáticas.
+  assert.equal(m.autoInstallmentsCents, 0);
+  assert.equal(m.autoRecurringCents > 0, true);
   assert.ok(m.entries.length >= 8);
   const invoice = m.cardInvoices.find((i) => i.name === 'Cartão Casa');
   assert.ok(invoice.totalCents > 0);
   assert.ok(invoice.reimbursableCents > 0);
   assert.equal(invoice.totalCents, invoice.domesticCents + invoice.reimbursableCents);
   assert.ok(m.budgetRows.some((r) => r.reserveSpentCents > 0));
-  assert.ok(m.budgetRows.some((r) => r.forecastCents > 0));
+  assert.ok(m.budgetRows.some((r) => r.autoCents > 0));
 
-  // Próximos meses têm parcelas e recorrências previstas.
-  const nextForecast = collectForecast(s, '2026-09');
-  assert.ok(nextForecast.some((i) => i.kind === 'installment'));
-  assert.ok(nextForecast.some((i) => i.kind === 'recurring'));
-  assert.ok(nextForecast.some((i) => i.description.startsWith('Curso Exemplo')));
+  // Próximos meses já têm parcelas e recorrências automáticas no realizado.
+  const nextEntries = computeMonth(s, '2026-09').entries;
+  assert.ok(nextEntries.some((entry) => entry.auto && entry.autoKind === 'installment'));
+  assert.ok(nextEntries.some((entry) => entry.auto && entry.autoKind === 'recurring'));
+  assert.ok(nextEntries.some((entry) => entry.auto && entry.description.startsWith('Curso Exemplo')));
   assert.ok(summarizeState(s).entries >= 8);
 });

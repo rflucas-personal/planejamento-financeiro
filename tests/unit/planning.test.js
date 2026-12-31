@@ -5,11 +5,11 @@ import { createEmptyState, validateStateDoc } from '../../app/js/core/model.js';
 import {
   addIncome, removeIncome, setBudget, setContribution, addCard, addDebtor,
   addRule, addCategory, updateCategory, removeCategory, removeCard, addRecurring, setRecurringActive,
-  removeRecurring, addPurchase, addEntry, updateEntry, removeEntry, settleReceivable, removePurchase, matchRule,
+  removeRecurring, addPurchase, addEntry, updateEntry, removeEntry, settleReceivable, removePurchase, skipAutoOccurrence, matchRule,
   addReceivedIncome, updateReceivedIncome, removeReceivedIncome,
 } from '../../app/js/core/planning.js';
 import { addGoal, addAsset, contribute, goalBalance, goalSummaries } from '../../app/js/core/wealth.js';
-import { computeMonth, collectForecast } from '../../app/js/core/selectors.js';
+import { computeMonth } from '../../app/js/core/selectors.js';
 
 function withCardAndDebtor() {
   const ctx = makeCtx();
@@ -160,7 +160,7 @@ test('zerar valor em mês sem plano anterior não cria plano próprio e não blo
   assert.equal(computeMonth(s, '2027-02').planSourceMonth, '2027-01');
 });
 
-test('compra parcelada gera cronograma e a parcela real baixa a previsão', () => {
+test('compra parcelada gera cronograma e as parcelas entram como gasto realizado automático', () => {
   let { s, ctx, cardId } = withCardAndDebtor();
   s = addPurchase(s, {
     description: 'Notebook Teste', totalCents: 100000, installmentCount: 3,
@@ -169,23 +169,33 @@ test('compra parcelada gera cronograma e a parcela real baixa a previsão', () =
   const purchaseId = s.purchases[0].id;
   assert.deepEqual(s.purchases[0].installmentAmounts, [33334, 33333, 33333]);
   assert.equal(s.purchases[0].totalCents, 100000);
-  assert.equal(collectForecast(s, '2026-09').length, 1);
-  assert.equal(collectForecast(s, '2026-09')[0].amountCents, 33334);
-  assert.equal(collectForecast(s, '2026-10')[0].amountCents, 33333);
-  assert.equal(collectForecast(s, '2026-11')[0].amountCents, 33333);
-  assert.equal(collectForecast(s, '2026-12').length, 0);
-  assert.equal(collectForecast(s, '2026-08').length, 0);
+  let sep = computeMonth(s, '2026-09');
+  assert.equal(sep.entries.length, 1);
+  assert.equal(sep.entries[0].auto, true);
+  assert.equal(sep.entries[0].amountCents, 33334);
+  assert.equal(sep.salarySpentTotalCents, 33334);
+  assert.equal(sep.autoTotalCents, 33334);
+  assert.equal(computeMonth(s, '2026-10').entries[0].amountCents, 33333);
+  assert.equal(computeMonth(s, '2026-11').entries[0].amountCents, 33333);
+  assert.equal(computeMonth(s, '2026-12').entries.length, 0);
+  assert.equal(computeMonth(s, '2026-08').entries.length, 0);
+
+  // Excluir uma ocorrência automática tira só aquela parcela do realizado.
+  s = skipAutoOccurrence(s, { kind: 'purchase', purchaseId, installmentNumber: 3 }, ctx);
+  assert.equal(computeMonth(s, '2026-11').entries.length, 0);
+  assert.equal(computeMonth(s, '2026-10').entries.length, 1);
 
   s = addEntry(s, {
     date: '2026-09-10', description: 'Notebook Teste', amountCents: 33333, method: 'card',
     cardId, invoiceMonth: '2026-10', categoryId: 'cat-casa',
     purchaseId, installmentNumber: 2,
   }, ctx);
-  assert.equal(collectForecast(s, '2026-10').length, 0);
-  assert.equal(collectForecast(s, '2026-09').length, 1);
-  assert.equal(collectForecast(s, '2026-11').length, 1);
-  assert.equal(computeMonth(s, '2026-10').entries.length, 1);
-  assert.equal(computeMonth(s, '2026-09').entries.length, 0);
+  const oct = computeMonth(s, '2026-10');
+  assert.equal(oct.entries.length, 1);
+  assert.equal(oct.entries[0].auto, false);
+  assert.equal(oct.entries[0].amountCents, 33333);
+  assert.equal(sep.entries.length, 1);
+  assert.equal(computeMonth(s, '2026-09').entries[0].auto, true);
 
   assert.throws(() => addEntry(s, {
     date: '2026-10-10', description: 'Notebook Teste', amountCents: 33333, method: 'card',
@@ -198,37 +208,44 @@ test('compra parcelada gera cronograma e a parcela real baixa a previsão', () =
   assert.throws(() => removePurchase(s, { id: purchaseId }, ctx), /parcelas lançadas/);
 });
 
-test('recorrência ocupa o mês, some com lançamento vinculado e respeita pausa e término', () => {
+test('recorrência entra no realizado, some com lançamento real vinculado e respeita pausa, término e exclusão', () => {
   let { s, ctx } = withCardAndDebtor();
   s = addRecurring(s, {
     description: 'Aluguel Teste', amountCents: 150000, categoryId: 'cat-moradia',
     method: 'pix', day: 5, startMonth: '2026-09', endMonth: '2026-10',
   }, ctx);
   const recurringId = s.recurring[0].id;
-  assert.equal(collectForecast(s, '2026-08').length, 0);
-  assert.equal(collectForecast(s, '2026-09')[0].recurringId, recurringId);
-  assert.equal(collectForecast(s, '2026-10').length, 1);
-  assert.equal(collectForecast(s, '2026-11').length, 0);
+  assert.equal(computeMonth(s, '2026-08').entries.length, 0);
+  assert.equal(computeMonth(s, '2026-09').entries[0].recurringId, recurringId);
+  assert.equal(computeMonth(s, '2026-09').entries[0].auto, true);
+  assert.equal(computeMonth(s, '2026-10').entries.length, 1);
+  assert.equal(computeMonth(s, '2026-11').entries.length, 0);
 
   s = addEntry(s, {
     date: '2026-09-05', description: 'Aluguel Teste', amountCents: 152000, method: 'pix',
     categoryId: 'cat-moradia', recurringId,
   }, ctx);
-  assert.equal(collectForecast(s, '2026-09').length, 0);
-  assert.equal(collectForecast(s, '2026-10').length, 1);
+  assert.equal(computeMonth(s, '2026-09').entries.length, 1);
+  assert.equal(computeMonth(s, '2026-09').entries[0].auto, false);
+  assert.equal(computeMonth(s, '2026-09').entries[0].amountCents, 152000);
+  assert.equal(computeMonth(s, '2026-10').entries.length, 1);
+  assert.equal(computeMonth(s, '2026-10').entries[0].auto, true);
   assert.throws(() => addEntry(s, {
     date: '2026-09-06', description: 'Aluguel Teste', amountCents: 100, method: 'pix',
     categoryId: 'cat-moradia', recurringId,
   }, ctx), /Já existe um lançamento vinculado/);
 
   s = setRecurringActive(s, { id: recurringId, active: false }, ctx);
-  assert.equal(collectForecast(s, '2026-10').length, 0);
+  assert.equal(computeMonth(s, '2026-10').entries.length, 0);
   s = setRecurringActive(s, { id: recurringId, active: true }, ctx);
-  assert.equal(collectForecast(s, '2026-10').length, 1);
+  assert.equal(computeMonth(s, '2026-10').entries.length, 1);
+  s = skipAutoOccurrence(s, { kind: 'recurring', recurringId, month: '2026-10' }, ctx);
+  assert.equal(computeMonth(s, '2026-10').entries.length, 0);
+  assert.equal(computeMonth(s, '2026-09').entries.length, 1);
   s = removeRecurring(s, { id: recurringId }, ctx);
   assert.equal(s.recurring.length, 0);
   assert.equal(s.entries[0].recurringId, undefined);
-  assert.equal(collectForecast(s, '2026-10').length, 0);
+  assert.equal(computeMonth(s, '2026-10').entries.length, 0);
 });
 
 test('competência: cartão entra no mês da fatura; débito/PIX entram no mês da data', () => {
@@ -539,7 +556,7 @@ test('editar vínculo de parcela e recorrência ignora o próprio lançamento e 
   }, ctx);
   assert.equal(s.entries[0].purchaseId, purchaseId);
   assert.equal(s.entries[0].installmentNumber, 1);
-  assert.equal(collectForecast(s, '2026-08').some((i) => i.kind === 'installment'), false);
+  assert.equal(computeMonth(s, '2026-08').entries.some((e) => e.auto && e.purchaseId === purchaseId), false);
 
   // Outro lançamento ocupando a parcela 2 impede o vínculo duplicado.
   s = addEntry(s, {
@@ -551,7 +568,7 @@ test('editar vínculo de parcela e recorrência ignora o próprio lançamento e 
     method: 'card', cardId, invoiceMonth: '2026-09', categoryId: 'cat-casa', purchaseId, installmentNumber: 2,
   }, ctx), /já está vinculada/);
 
-  // Desvincular (PIX) limpa a parcela e faz a previsão 1/3 voltar.
+  // Desvincular (PIX) limpa a parcela e faz a ocorrência automática 1/3 voltar.
   s = updateEntry(s, {
     id: entryId, date: '2026-08-11', description: 'Notebook avulso', amountCents: 10000,
     method: 'pix', categoryId: 'cat-casa',
@@ -559,7 +576,7 @@ test('editar vínculo de parcela e recorrência ignora o próprio lançamento e 
   const unlinked = s.entries.find((e) => e.id === entryId);
   assert.equal(unlinked.purchaseId, undefined);
   assert.equal(unlinked.cardId, null);
-  assert.equal(collectForecast(s, '2026-08').some((i) => i.kind === 'installment' && i.installmentNumber === 1), true);
+  assert.equal(computeMonth(s, '2026-08').entries.some((e) => e.auto && e.installmentNumber === 1), true);
 
   // Recorrência: mesmo mês/registro não conflita consigo; outro mês já ocupado conflita.
   s = addRecurring(s, {
@@ -577,7 +594,7 @@ test('editar vínculo de parcela e recorrência ignora o próprio lançamento e 
     method: 'pix', categoryId: 'cat-moradia', recurringId,
   }, ctx);
   assert.equal(s.entries.find((e) => e.id === augRecEntryId).recurringId, recurringId);
-  assert.equal(collectForecast(s, '2026-08').some((i) => i.kind === 'recurring' && i.recurringId === recurringId), false);
+  assert.equal(computeMonth(s, '2026-08').entries.some((e) => e.auto && e.recurringId === recurringId), false);
   s = addEntry(s, {
     date: '2026-09-05', description: 'Aluguel setembro', amountCents: 150000, method: 'pix',
     categoryId: 'cat-moradia', recurringId,
@@ -694,7 +711,7 @@ test('editar categoria de uma parcela propaga para a compra e todas as parcelas 
   assert.equal(s.entries.find((e) => e.id === first.id).categoryId, 'cat-lazer');
   assert.equal(s.entries.find((e) => e.id === second.id).categoryId, 'cat-lazer');
   assert.equal(s.entries.find((e) => e.id === avulso.id).categoryId, 'cat-casa');
-  const october = collectForecast(s, '2026-10').find((item) => item.kind === 'installment');
+  const october = computeMonth(s, '2026-10').entries.find((entry) => entry.auto && entry.installmentNumber === 3);
   assert.equal(october.categoryId, 'cat-lazer');
 
   // Editar um lançamento avulso não altera a compra parcelada.

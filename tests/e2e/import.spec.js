@@ -56,14 +56,15 @@ test('importa fatura de cartão pelo arquivo, ajusta reembolsável, cria parcela
   await expect(movimentos).toContainText('R$ 99,90');
   await expect(movimentos).toContainText('R$ 50,00');
 
-  // Parcelamento criado: 1 de 6 lançadas e 3/6 prevista em setembro.
+  // Parcelamento criado: 5 de 6 lançadas (1 real + 4 automáticas); 3/6 entra em setembro.
   await gotoRoute(page, 'compromissos');
   const purchaseCard = page.locator('[data-testid="purchase-card"]', { hasText: 'Loja Exemplo' });
   await expect(purchaseCard).toContainText('R$ 599,40');
-  await expect(purchaseCard).toContainText('1 de 6 lançadas');
+  await expect(purchaseCard).toContainText('5 de 6 lançadas');
+  await expect(purchaseCard).toContainText('4 automática(s) · 1 com lançamento real');
   await page.getByRole('button', { name: 'Próximo mês' }).click();
-  await expect(page.locator('#forecast-title')).toHaveText('Previstos em Setembro de 2026');
-  await expect(page.locator('section[aria-labelledby="forecast-title"]')).toContainText('Loja Exemplo (3/6)');
+  await expect(page.locator('#auto-title')).toHaveText('Automáticos em Setembro de 2026');
+  await expect(page.locator('section[aria-labelledby="auto-title"]')).toContainText('Loja Exemplo (3/6)');
   await page.getByRole('button', { name: 'Hoje', exact: true }).click();
 
   // Reimportar exatamente o mesmo CSV: tudo duplicado, nada novo.

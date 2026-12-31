@@ -5,65 +5,11 @@ import { sumCents } from './money.js';
 import { goalSummaries, assetSummaries, goalBalance } from './wealth.js';
 import { resolvePlan } from './plan.js';
 import { computeAllocations } from './allocations.js';
+import { autoEntriesForMonth } from './occurrences.js';
 
 export function reservedAmount(entry) {
   if (!Array.isArray(entry.reserveUses)) return 0;
   return entry.reserveUses.reduce((acc, use) => acc + use.amountCents, 0);
-}
-
-/**
- * Previsões de um mês: parcelas de compras ainda não vinculadas e
- * recorrências ativas ainda não materializadas naquele mês.
- */
-export function collectForecast(state, month) {
-  const items = [];
-  for (const purchase of state.purchases) {
-    for (let n = 1; n <= purchase.installmentCount; n++) {
-      const dueMonth = addMonths(purchase.firstInvoiceMonth, n - 1);
-      if (dueMonth !== month) continue;
-      if (month < (purchase.forecastFromMonth || purchase.firstInvoiceMonth)) continue;
-      const linked = state.entries.some((e) => e.purchaseId === purchase.id && e.installmentNumber === n);
-      if (linked) continue;
-      const card = state.cards.find((c) => c.id === purchase.cardId);
-      const day = Math.min(Math.max(1, card?.dueDay || lastDayOfMonth(month)), lastDayOfMonth(month));
-      items.push({
-        kind: 'installment',
-        sourceId: `${purchase.id}:${n}`,
-        purchaseId: purchase.id,
-        installmentNumber: n,
-        installmentTotal: purchase.installmentCount,
-        description: `${purchase.description} (${n}/${purchase.installmentCount})`,
-        amountCents: purchase.installmentAmounts[n - 1],
-        categoryId: purchase.categoryId,
-        cardId: purchase.cardId,
-        cardName: card ? card.name : 'Cartão removido',
-        method: 'card',
-        date: dateInMonth(month, day),
-      });
-    }
-  }
-  for (const recurring of state.recurring) {
-    if (!recurring.active) continue;
-    if (month < recurring.startMonth) continue;
-    if (recurring.endMonth && month > recurring.endMonth) continue;
-    const linked = state.entries.some((e) => e.recurringId === recurring.id && e.competenceMonth === month);
-    if (linked) continue;
-    const card = state.cards.find((c) => c.id === recurring.cardId);
-    const day = Math.min(Math.max(1, recurring.day || 1), lastDayOfMonth(month));
-    items.push({
-      kind: 'recurring',
-      sourceId: recurring.id,
-      recurringId: recurring.id,
-      description: recurring.description,
-      amountCents: recurring.amountCents,
-      categoryId: recurring.categoryId,
-      cardId: recurring.cardId || null,
-      cardName: card ? card.name : null,
-      method: recurring.method,
-      date: dateInMonth(month, day),
-    });
-  }
-  return items;
 }
 
 export function computeMonth(state, month) {
@@ -78,15 +24,16 @@ export function computeMonth(state, month) {
   const incomes = (plan.incomes || []).map((i) => ({ ...i }));
   const incomeTotalCents = sumCents(incomes.map((i) => i.amountCents));
 
-  const entriesMonth = state.entries.filter((e) => e.competenceMonth === month);
-  const forecastItems = collectForecast(state, month);
-  const forecastInstallmentsCents = sumCents(
-    forecastItems.filter((i) => i.kind === 'installment').map((i) => i.amountCents),
-  );
-  const forecastRecurringCents = sumCents(
-    forecastItems.filter((i) => i.kind === 'recurring').map((i) => i.amountCents),
-  );
-  const forecastTotalCents = forecastInstallmentsCents + forecastRecurringCents;
+  const actualEntriesMonth = state.entries.filter((e) => e.competenceMonth === month);
+  const autoRawEntries = autoEntriesForMonth(state, month);
+  const entriesMonth = [...actualEntriesMonth, ...autoRawEntries];
+  const autoByCategory = new Map();
+  for (const entry of autoRawEntries) {
+    autoByCategory.set(entry.categoryId, (autoByCategory.get(entry.categoryId) || 0) + entry.amountCents);
+  }
+  const autoInstallmentsCents = sumCents(autoRawEntries.filter((e) => e.autoKind === 'installment').map((e) => e.amountCents));
+  const autoRecurringCents = sumCents(autoRawEntries.filter((e) => e.autoKind === 'recurring').map((e) => e.amountCents));
+  const autoTotalCents = autoInstallmentsCents + autoRecurringCents;
 
   const budgetRows = [];
   for (const category of state.categories) {
@@ -99,9 +46,7 @@ export function computeMonth(state, month) {
       salarySpentCents += entry.amountCents - reserved;
       reserveSpentCents += reserved;
     }
-    const forecastForCategory = forecastItems.filter((i) => i.categoryId === category.id);
-    const forecastCents = forecastForCategory.reduce((acc, i) => acc + i.amountCents, 0);
-    if (budgetCents === 0 && salarySpentCents === 0 && reserveSpentCents === 0 && forecastCents === 0) continue;
+    if (budgetCents === 0 && salarySpentCents === 0 && reserveSpentCents === 0) continue;
     const remainingCents = budgetCents - salarySpentCents;
     const excessCents = budgetCents > 0 ? Math.max(salarySpentCents - budgetCents, 0) : 0;
     const linkedGoal = category.goalId ? goalsById.get(category.goalId) : null;
@@ -117,7 +62,7 @@ export function computeMonth(state, month) {
       reserveSpentCents,
       totalSpentCents: salarySpentCents + reserveSpentCents,
       remainingCents,
-      forecastCents,
+      autoCents: autoByCategory.get(category.id) || 0,
       excessCents,
       overBudget: excessCents > 0,
       progress: budgetCents > 0 ? Math.max(salarySpentCents, 0) / budgetCents : 0,
@@ -183,6 +128,7 @@ export function computeMonth(state, month) {
       const reserved = reservedAmount(entry);
       return {
         ...entry,
+        auto: entry.auto === true,
         categoryName: category ? category.name : 'Categoria removida',
         categoryColor: category ? categoryColor(category) : '#7b8580',
         categoryGroup: category ? category.group : '',
@@ -199,51 +145,12 @@ export function computeMonth(state, month) {
       return a.id < b.id ? 1 : -1;
     });
 
-  const projectedEntries = forecastItems
-    .map((item) => {
-      const category = categoriesById.get(item.categoryId);
-      const card = item.cardId ? cardsById.get(item.cardId) : null;
-      return {
-        id: `forecast:${item.kind}:${item.sourceId}`,
-        projected: true,
-        date: item.date,
-        competenceMonth: month,
-        description: item.description,
-        amountCents: item.amountCents,
-        method: item.method,
-        cardId: item.cardId || null,
-        cardName: card ? card.name : (item.cardName || null),
-        categoryId: item.categoryId,
-        categoryName: category ? category.name : 'Categoria removida',
-        categoryColor: category ? categoryColor(category) : '#7b8580',
-        categoryGroup: category ? category.group : '',
-        debtorName: null,
-        methodLabel: METHOD_LABELS[item.method] || item.method,
-        reservedCents: 0,
-        salaryPartCents: 0,
-        reimbursable: false,
-        purchaseId: item.purchaseId || null,
-        installmentNumber: item.installmentNumber || null,
-        installmentTotal: item.installmentTotal || null,
-        recurringId: item.recurringId || null,
-        sourceId: item.sourceId,
-        forecastKind: item.kind,
-      };
-    })
-    .sort((a, b) => {
-      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
-      return a.id < b.id ? 1 : -1;
-    });
-
   const cardInvoices = state.cards
     .map((card) => {
       const cardEntries = entriesMonth.filter((e) => e.method === 'card' && e.cardId === card.id);
       const totalCents = cardEntries.reduce((acc, e) => acc + e.amountCents, 0);
       const reimbursableCents = cardEntries.filter((e) => e.reimbursable).reduce((acc, e) => acc + e.amountCents, 0);
       const domesticCents = totalCents - reimbursableCents;
-      const forecastCents = forecastItems
-        .filter((i) => i.cardId === card.id)
-        .reduce((acc, i) => acc + i.amountCents, 0);
       return {
         cardId: card.id,
         name: card.name,
@@ -251,10 +158,9 @@ export function computeMonth(state, month) {
         domesticCents,
         reimbursableCents,
         entryCount: cardEntries.length,
-        forecastCents,
       };
     })
-    .filter((inv) => inv.entryCount > 0 || inv.forecastCents > 0);
+    .filter((inv) => inv.entryCount > 0);
 
   return {
     month,
@@ -275,10 +181,9 @@ export function computeMonth(state, month) {
     pendingEmergencyCents: allocations.pendingEmergencyCents,
     pendingOverflowCents: allocations.pendingOverflowCents,
     goalRows: allocations.rows,
-    forecastItems,
-    forecastInstallmentsCents,
-    forecastRecurringCents,
-    forecastTotalCents,
+    autoInstallmentsCents,
+    autoRecurringCents,
+    autoTotalCents,
     salarySpentTotalCents,
     reserveSpentTotalCents,
     domesticSpentTotalCents: salarySpentTotalCents + reserveSpentTotalCents,
@@ -290,7 +195,6 @@ export function computeMonth(state, month) {
     planSourceMonth: resolved.sourceMonth,
     planInherited: resolved.inherited,
     entries,
-    projectedEntries,
     cardInvoices,
     goalsById: [...goalsById.values()],
   };
@@ -305,9 +209,10 @@ export function projectionRows(state, startMonth, count = 6) {
       budgetsTotalCents: m.budgetsTotalCents,
       effectiveContributionsCents: m.effectiveContributionsCents,
       plannedLeftoverCents: m.plannedLeftoverCents,
-      forecastInstallmentsCents: m.forecastInstallmentsCents,
-      forecastRecurringCents: m.forecastRecurringCents,
-      forecastTotalCents: m.forecastTotalCents,
+      installmentAutoCents: m.autoInstallmentsCents,
+      recurringAutoCents: m.autoRecurringCents,
+      autoTotalCents: m.autoTotalCents,
+      domesticSpentTotalCents: m.domesticSpentTotalCents,
       salarySpentCents: m.salarySpentTotalCents,
       contributionsMadeCents: m.contributionsMadeCents,
     };
@@ -342,9 +247,23 @@ export function purchaseSummaries(state) {
   return state.purchases.map((purchase) => {
     const linked = state.entries.filter((e) => e.purchaseId === purchase.id);
     const linkedNumbers = new Set(linked.map((e) => e.installmentNumber));
+    const skippedNumbers = [...new Set(
+      (Array.isArray(purchase.skippedInstallments) ? purchase.skippedInstallments : [])
+        .filter((n) => Number.isInteger(n) && n >= 1 && n <= purchase.installmentCount),
+    )].sort((a, b) => a - b);
+    const skippedSet = new Set(skippedNumbers);
+    const forecastFrom = purchase.forecastFromMonth || purchase.firstInvoiceMonth;
     let paidCents = 0;
+    let autoCount = 0;
     for (let n = 1; n <= purchase.installmentCount; n++) {
-      if (linkedNumbers.has(n)) paidCents += purchase.installmentAmounts[n - 1];
+      if (linkedNumbers.has(n)) {
+        paidCents += purchase.installmentAmounts[n - 1];
+        continue;
+      }
+      if (skippedSet.has(n)) continue;
+      const dueMonth = addMonths(purchase.firstInvoiceMonth, n - 1);
+      if (dueMonth < forecastFrom) continue;
+      autoCount++;
     }
     return {
       ...purchase,
@@ -354,7 +273,11 @@ export function purchaseSummaries(state) {
       linkedCount: linked.length,
       linkedNumbers: [...linkedNumbers].sort((a, b) => a - b),
       linkedCents: paidCents,
-      remainingCount: purchase.installmentCount - linked.length,
+      skippedNumbers,
+      skippedCount: skippedNumbers.length,
+      autoCount,
+      consideredCount: linked.length + autoCount,
+      remainingCount: autoCount,
     };
   });
 }

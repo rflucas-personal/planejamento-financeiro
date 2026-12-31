@@ -13,11 +13,12 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 | **Reserva vinculada a orçamento** | Objetivo cujo plano mensal é a soma dos orçamentos das categorias vinculadas; o que não for gasto vira aporte e o excesso vira resgate. |
 | **Objetivo de sobra** | Objetivo que recebe toda a sobra real do mês até o teto e transborda o excedente para outro objetivo. |
 | **Categoria** | Classificação da despesa, com um grupo de exibição (ex.: Moradia, Alimentação) e uma cor hexadecimal opcional para o marcador visual nas tabelas. Documentos antigos sem cor recebem cores da paleta ao serem validados. |
-| **Orçamento** | Teto de gasto do salário em uma categoria naquele mês. Recorrentes e parcelas previstas ocupam esse teto; não são somados por cima. |
+| **Orçamento** | Teto de gasto do salário em uma categoria naquele mês. Parcelas e recorrências automáticas entram no realizado e ocupam esse teto; não são somadas por cima. |
 | **Compra parcelada** | Compra única no cartão com cronograma de parcelas mensais a partir da primeira fatura. |
-| **Parcela prevista** | Valor futuro gerado pelo cronograma de uma compra que ainda não foi baixado por um lançamento real. |
-| **Recorrente** | Modelo mensal de despesa prevista (aluguel, energia). Não é um lançamento real. |
-| **Lançamento real** | Fato de despesa já ocorrido: linha de fatura, débito, PIX ou dinheiro. Pode ser estorno (valor negativo). |
+| **Parcela automática** | Parcela mensal gerada pelo cronograma de uma compra parcelada; entra automaticamente como gasto realizado no mês da fatura, salvo exclusão pontual ou lançamento real vinculado. |
+| **Recorrente** | Modelo mensal de despesa (aluguel, energia) que gera ocorrências automáticas realizadas em cada mês enquanto ativo. |
+| **Ocorrência automática** | Lançamento derivado (`auto: true`) de uma parcela ou recorrência no mês. Pode ser excluído pontualmente sem apagar o compromisso. |
+| **Lançamento real** | Fato de despesa manual ou importado: linha de fatura, débito, PIX ou dinheiro. Pode ser estorno (valor negativo). |
 | **Reembolsável** | Lançamento real cujo valor será cobrado de terceiro. Fica fora do orçamento doméstico e gera um recebível. |
 | **Recebível** | Valor a receber de um devedor, com baixa integral. O recebimento não é receita. |
 | **Reserva / objetivo** | Dinheiro separado para uma finalidade, com meta opcional. Não é categoria nem orçamento. |
@@ -45,17 +46,18 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 - Um aporte planejado é limitado ao que falta para a meta: `efetivo = min(planejado, max(meta − saldoAtual, 0))`. Se o objetivo não tem meta (`targetCents = 0`), o valor planejado vale inteiro. Ao atingir a meta, o aporte deixa de consumir a sobra e não há retirada automática de excedente.
 - **Consumo do orçamento** de uma categoria no mês = soma da parte financiada pelo salário dos lançamentos reais domésticos (incluindo estornos negativos). A parte paga por reserva não consome orçamento.
 - **Gasto total na categoria** = parte do salário + parte da reserva. Serve para leitura, não para o teto mensal.
-- Previsto de uma categoria = parcelas previstas + recorrentes ainda não materializados naquele mês. É informação de comprometimento; não é somado ao realizado nem subtraído novamente do orçamento.
+- **Automático de uma categoria** = soma das ocorrências automáticas de parcelas e recorrências naquele mês. Já está incluído no realizado e no consumo do orçamento; a coluna "Automático" apenas detalha essa parte.
 
 ## Parcelas e recorrentes
 
 - Compra parcelada: `installmentAmounts[]`, `primeiraFatura`, `cardId`, `categoryId`, `forecastFromMonth`.
-- A parcela `n` vence em `addMonths(primeiraFatura, n − 1)` e só é prevista se o mês for maior ou igual a `forecastFromMonth`.
-- Se existe lançamento real vinculado `{purchaseId, number}`, a previsão daquela parcela some e o real aparece. Nunca os dois.
-- Compra criada a partir de uma fatura importada (`n/total`) retrocede a primeira fatura para `mêsDaFatura − (n − 1)` e só prevê de `mêsDaFatura + 1` em diante.
-- Recorrente vale de `startMonth` a `endMonth` (inclusive), se ativo. Se existe lançamento real com `recurringId` naquele mês, a previsão daquele recorrente some.
-- `computeMonth` também expõe `projectedEntries`: as parcelas previstas e recorrências pendentes do mês como linhas de movimento **Previsto** (com data, categoria, forma, valor e vínculo), sem virarem lançamentos reais. Elas aparecem em Mês e em Lançamentos (ao filtrar um mês), têm chip “Previsto” e botão “Lançar”; não entram em realizado, orçamento consumido nem alocações, preservando a separação entre previsto e real.
-- Ao lançar ou importar um movimento vinculado à parcela/recorrência, a linha prevista correspondente desaparece e dá lugar ao real.
+- A parcela `n` vence em `addMonths(primeiraFatura, n − 1)` e é considerada automaticamente a partir de `forecastFromMonth` (`installmentAmounts[n − 1]`, categoria da compra, cartão da compra, data no dia de vencimento do cartão ou último dia do mês).
+- `computeMonth` materializa as parcelas e recorrências do mês como **ocorrências automáticas** (`auto: true`, `autoKind: installment|recurring`) dentro de `entries`, já contadas como gasto realizado, no orçamento consumido e nas alocações. Não existe botão “Lançar” para previstos.
+- Se existe lançamento real vinculado `{purchaseId, installmentNumber}`, a ocorrência automática daquela parcela não é gerada e o real aparece. Nunca os dois.
+- Compra criada a partir de uma fatura importada (`n/total`) retrocede a primeira fatura para `mêsDaFatura − (n − 1)` e só gera ocorrências automáticas de `mêsDaFatura + 1` em diante.
+- Recorrente vale de `startMonth` a `endMonth` (inclusive), se ativo, com data no dia configurado ajustado ao último dia do mês. Se existe lançamento real com `recurringId` naquele mês, a ocorrência automática daquele mês não é gerada.
+- **Excluir ocorrência pontual:** se o gasto mudou ou não aconteceu, o usuário exclui a ocorrência automática daquela parcela ou daquele mês. Isso grava `purchase.skippedInstallments[]` ou `recurring.skippedMonths[]` via `skipAutoOccurrence`, sem apagar a compra nem a recorrência. Se houver lançamento real vinculado, a exclusão deve ser feita no próprio lançamento real.
+- As ocorrências automáticas aparecem em Mês e em Lançamentos com chip “Automático” e ação de excluir; não têm edição inline. Importar um movimento vinculado à parcela/recorrência cria o lançamento real daquele mês, que substitui a ocorrência automática correspondente.
 
 ## Reservas, ativos e rendimento
 
@@ -108,7 +110,7 @@ Regras específicas do fluxo planejado:
 - A edição rápida na própria linha das tabelas (Mês e Movimentos) altera data, descrição, valor, categoria, reembolsável e devedor usando o mesmo comando `updateEntry`; forma de pagamento, cartão/fatura, vínculos e reserva ficam no diálogo completo (“Mais opções”).
 - A competência é recalculada pela forma de pagamento: cartão usa o mês da fatura; débito, PIX e dinheiro usam o mês da data. Trocar para forma sem cartão limpa `cardId` e o vínculo com parcela.
 - Vínculos com parcela ou recorrência são revalidados ignorando o próprio lançamento; não é permitido duplicar a mesma parcela ou a mesma recorrência no mesmo mês.
-- **Categoria de compra parcelada é única:** alterar a categoria de uma parcela (inline ou no diálogo) atualiza `purchase.categoryId` e a categoria de todas as outras parcelas já lançadas da mesma compra; as parcelas futuras previstas passam a herdar a nova categoria. Alterar a categoria de um lançamento avulso não afeta compras parceladas.
+- **Categoria de compra parcelada é única:** alterar a categoria de uma parcela real (inline ou no diálogo) atualiza `purchase.categoryId` e a categoria das outras parcelas reais da mesma compra; as ocorrências automáticas passam a herdar a nova categoria. Reclassificar um lançamento real de recorrência também atualiza `recurring.categoryId`. Alterar a categoria de um lançamento avulso não afeta compras parceladas nem recorrências.
 - **Reembolsável em aberto:** o recebível existente é atualizado no lugar (valor e devedor). Desmarcar reembolsável remove o recebível em aberto; marcar cria um novo. Recebível quitado permite editar apenas campos não financeiros; alterar valor, devedor ou desmarcar reembolsável é bloqueado (é preciso desfazer a baixa antes).
 - **Reserva:** a edição desfaz as retiradas anteriores do lançamento (devolvendo saldo e posição ao ativo e removendo os eventos `withdrawal` de `reserve_spend`) e reaplica as novas retiradas com o mesmo limite do valor do lançamento e do saldo do objetivo. Reembolsável não pode usar reserva.
 - Um lançamento importado continua ocupando o mesmo `fingerprint` do lote; editar seus campos não torna o CSV original reimportável como novo.
@@ -117,8 +119,8 @@ Regras específicas do fluxo planejado:
 
 - Formatos e regras em [`importacao.md`](importacao.md).
 - Impressão digital determinística (`fingerprint`) inclui tipo, cartão/fatura quando cartão, data, descrição normalizada, valor e parcela. Ocorrências idênticas no mesmo arquivo recebem ordinal (`#1`, `#2`). Reimportar o mesmo arquivo não duplica.
-- Linha de parcela importada vincula-se a uma compra existente quando cartão, total de parcelas, número e mês previsto coincidem; a descrição normalizada sem o marcador `n/total` deve bater, ou o valor da parcela deve coincidir com um único candidato. Nesse caso herda a categoria da compra (salvo override manual na pré-visualização). Caso contrário, cria a compra e o cronograma.
-- Linha importada (cartão ou débito/PIX/dinheiro) também é identificada como recorrência existente quando método/cartão e mês são compatíveis e há descrição equivalente (ou valor igual a uma única recorrência candidata; categoria ajuda a desempatar); herda a categoria da recorrência e recebe `recurringId`, fazendo a previsão do mês sumir.
+- Linha de parcela importada vincula-se a uma compra existente quando cartão, total de parcelas, número e mês da fatura coincidem; a descrição normalizada sem o marcador `n/total` deve bater, ou o valor da parcela deve coincidir com um único candidato. Nesse caso herda a categoria da compra (salvo override manual na pré-visualização). Caso contrário, cria a compra e o cronograma. O lançamento real substitui a ocorrência automática daquele mês.
+- Linha importada (cartão ou débito/PIX/dinheiro) também é identificada como recorrência existente quando método/cartão e mês são compatíveis e há descrição equivalente (ou valor igual a uma única recorrência candidata; categoria ajuda a desempatar); herda a categoria da recorrência e recebe `recurringId`, fazendo a ocorrência automática daquele mês dar lugar ao lançamento real.
 - Se a parcela ou a recorrência já tiver lançamento real no mês, a linha é marcada como **Duplicado — mesma movimentação**, mostra a categoria existente e é ignorada, mesmo que data ou descrição do arquivo variem. Duas linhas do mesmo arquivo apontando para a mesma parcela/recorrência também são deduplicadas.
 - Entre lotes/importações diferentes no mesmo mês, um lançamento comum com mesma data, valor, forma/cartão, parcelamento e descrição equivalente (igual ou contida) também é marcado como **mesma movimentação**, herda a categoria existente e não cria outro lançamento.
 - Classificação por regras: padrão normalizado contido na descrição normalizada; vence o padrão mais longo; empate pela ordem de criação. Valor negativo nunca é reembolsável.
@@ -128,6 +130,6 @@ Regras específicas do fluxo planejado:
 1. Soma das posições de um ativo ≤ saldo do ativo; saldo do ativo ≥ 0; posições > 0.
 2. Soma das retiradas de reserva de um lançamento ≤ valor do lançamento (lançamentos positivos).
 3. Lançamento reembolsável não tem retirada de reserva e tem exatamente um recebível.
-4. Parcela prevista e lançamento real vinculado nunca aparecem juntos para a mesma parcela.
+4. Ocorrência automática e lançamento real vinculado nunca aparecem juntos para a mesma parcela ou para a mesma recorrência no mesmo mês.
 5. Aporte não altera orçamento nem sobra; recebível quitado não altera receita.
 6. Soma das partes de um rateio proporcional = total rateado.

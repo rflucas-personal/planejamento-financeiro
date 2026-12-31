@@ -241,6 +241,18 @@ export function validateStateDoc(input) {
     createdAt: typeof income.createdAt === 'string' ? income.createdAt : data.meta.createdAt,
     updatedAt: typeof income.updatedAt === 'string' ? income.updatedAt : data.meta.updatedAt,
   }));
+  data.purchases = data.purchases.map((purchase) => ({
+    ...purchase,
+    skippedInstallments: Array.isArray(purchase.skippedInstallments)
+      ? purchase.skippedInstallments.filter((n) => Number.isInteger(n) && n >= 1 && n <= (purchase.installmentCount || 0))
+      : [],
+  }));
+  data.recurring = data.recurring.map((recurring) => ({
+    ...recurring,
+    skippedMonths: Array.isArray(recurring.skippedMonths)
+      ? [...new Set(recurring.skippedMonths.filter((month) => typeof month === 'string' && /^\d{4}-\d{2}$/.test(month)))].sort()
+      : [],
+  }));
   data.schemaVersion = SCHEMA_VERSION;
 
   return { ok: true, errors: [], state: data };

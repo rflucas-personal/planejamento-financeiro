@@ -1,63 +1,17 @@
 // Tela Lançamentos: todos os movimentos com filtro e valores a receber.
-import { METHOD_LABELS, PAYMENT_METHODS, categoryColor, normalizeText } from '../core/model.js';
+import { METHOD_LABELS, PAYMENT_METHODS, normalizeText } from '../core/model.js';
 import { monthShortLabel, formatDateShort, monthRange } from '../core/month.js';
-import { computeMonth, reservedAmount, receivableSummaries } from '../core/selectors.js';
+import { computeMonth, receivableSummaries } from '../core/selectors.js';
 import {
   esc, formatBRL, chip, icon, pageHead, emptyState, sectionHead, categoryTag,
 } from './components.js';
 import { inlineEntryRow } from './inline-entry.js';
 
-function enrichEntries(state) {
-  const categories = new Map(state.categories.map((c) => [c.id, c]));
-  const cards = new Map(state.cards.map((c) => [c.id, c]));
-  const debtors = new Map(state.debtors.map((d) => [d.id, d]));
-  return state.entries
-    .map((entry) => {
-      const reservedCents = reservedAmount(entry);
-      const category = categories.get(entry.categoryId);
-      return {
-        ...entry,
-        categoryName: category?.name || 'Categoria removida',
-        categoryColor: category ? categoryColor(category) : '#7b8580',
-        cardName: entry.cardId ? cards.get(entry.cardId)?.name || 'Cartão removido' : null,
-        debtorName: entry.debtorId ? debtors.get(entry.debtorId)?.name || 'Devedor removido' : null,
-        methodLabel: METHOD_LABELS[entry.method] || entry.method,
-        reservedCents,
-        salaryPartCents: entry.reimbursable ? 0 : entry.amountCents - reservedCents,
-      };
-    })
-    .sort((a, b) => {
-      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
-      if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
-      return a.id < b.id ? 1 : -1;
-    });
-}
-
 function entriesTable(entries, state, inlineEditId = null) {
   const rows = entries.map((entry) => {
-    if (entry.projected) {
-      const meta = entry.forecastKind === 'installment'
-        ? `Parcela ${entry.installmentNumber}/${entry.installmentTotal} · ${entry.cardName || 'cartão'}`
-        : `Recorrente · ${entry.methodLabel}${entry.cardName ? ` · ${entry.cardName}` : ''}`;
-      return `<tr class="projected-row" data-testid="projected-entry">
-        <td data-label="Data">${esc(formatDateShort(entry.date))}</td>
-        <td data-label="Competência">${esc(monthShortLabel(entry.competenceMonth))}</td>
-        <td data-label="Descrição">
-          <div class="cell-main">
-            <strong>${esc(entry.description)}</strong>
-            <div class="cell-notes">${chip('Previsto', 'neutral')} <span>${esc(meta)}</span></div>
-          </div>
-        </td>
-        <td data-label="Categoria">${categoryTag(entry.categoryName, entry.categoryColor)}</td>
-        <td data-label="Forma">${esc(entry.methodLabel)}</td>
-        <td data-label="Valor" class="num">${esc(formatBRL(entry.amountCents))}</td>
-        <td class="cell-actions" data-label="Ações">
-          <button type="button" class="btn btn-sm" data-action="launch-forecast" data-source-id="${esc(entry.sourceId)}" data-month="${esc(entry.competenceMonth)}">Lançar</button>
-        </td>
-      </tr>`;
-    }
-    if (inlineEditId === entry.id) return inlineEntryRow(entry, state, { showCompetence: true });
+    if (!entry.auto && inlineEditId === entry.id) return inlineEntryRow(entry, state, { showCompetence: true });
     const badges = [];
+    if (entry.auto) badges.push(chip('Automático', 'neutral'));
     if (entry.reimbursable) badges.push(chip('Reembolsável', 'terra'));
     if (entry.reservedCents > 0) badges.push(chip('Reserva', 'blue'));
     const meta = [];
@@ -71,7 +25,7 @@ function entriesTable(entries, state, inlineEditId = null) {
       ? `${entry.methodLabel} · ${entry.cardName}`
       : entry.methodLabel;
     const negative = entry.amountCents < 0;
-    return `<tr>
+    return `<tr${entry.auto ? ` class="auto-row" data-testid="auto-entry" data-auto-kind="${esc(entry.autoKind || '')}"` : ''}>
       <td data-label="Data">${esc(formatDateShort(entry.date))}</td>
       <td data-label="Competência">${esc(monthShortLabel(entry.competenceMonth))}</td>
       <td data-label="Descrição">
@@ -84,8 +38,10 @@ function entriesTable(entries, state, inlineEditId = null) {
       <td data-label="Forma">${esc(method)}</td>
       <td data-label="Valor" class="num${negative ? ' text-green-strong' : ''}">${esc(formatBRL(entry.amountCents))}</td>
       <td class="cell-actions" data-label="Ações">
-        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="start-inline-entry" data-id="${esc(entry.id)}" aria-label="Editar na tabela ${esc(entry.description)}" title="Editar na tabela">${icon('edit', 16)}</button>
-        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-delete-entry" data-id="${esc(entry.id)}" aria-label="Excluir lançamento ${esc(entry.description)}" title="Excluir lançamento">${icon('trash', 16)}</button>
+        ${entry.auto
+          ? `<button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-skip-auto-occurrence" data-kind="${esc(entry.autoKind)}" data-purchase-id="${esc(entry.purchaseId || '')}" data-installment-number="${esc(entry.installmentNumber || '')}" data-recurring-id="${esc(entry.recurringId || '')}" data-month="${esc(entry.competenceMonth)}" aria-label="Excluir ocorrência ${esc(entry.description)}" title="Excluir ocorrência">${icon('trash', 16)}</button>`
+          : `<button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="start-inline-entry" data-id="${esc(entry.id)}" aria-label="Editar na tabela ${esc(entry.description)}" title="Editar na tabela">${icon('edit', 16)}</button>
+             <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-delete-entry" data-id="${esc(entry.id)}" aria-label="Excluir lançamento ${esc(entry.description)}" title="Excluir lançamento">${icon('trash', 16)}</button>`}
       </td>
     </tr>`;
   }).join('');
@@ -278,6 +234,14 @@ function transfersSection(state, filter) {
   </section>`;
 }
 
+function entriesForMonths(state, months) {
+  const list = [];
+  for (const month of [...new Set(months)].sort()) {
+    list.push(...computeMonth(state, month).entries);
+  }
+  return list;
+}
+
 export function renderEntries(state, ui) {
   const filter = {
     query: '',
@@ -290,10 +254,15 @@ export function renderEntries(state, ui) {
     debtorId: 'all',
     ...(ui.entriesFilter || {}),
   };
-  const all = enrichEntries(state);
-  const projectedAll = filter.month !== 'all' ? computeMonth(state, filter.month).projectedEntries : [];
-  const forecastMonths = monthRange(ui.month, 12).filter((month) => computeMonth(state, month).projectedEntries.length > 0);
-  const months = [...new Set([...state.entries.map((e) => e.competenceMonth), ui.month, ...forecastMonths])].sort().reverse();
+  const actualMonths = state.entries.map((e) => e.competenceMonth);
+  const scopeMonths = [...new Set([...actualMonths, ui.month])];
+  const scopeEntries = entriesForMonths(state, scopeMonths);
+  const allEntries = filter.month === 'all'
+    ? scopeEntries
+    : computeMonth(state, filter.month).entries;
+  const futureAutoMonths = monthRange(ui.month, 12)
+    .filter((month) => computeMonth(state, month).entries.some((entry) => entry.auto));
+  const months = [...new Set([...actualMonths, ui.month, ...futureAutoMonths])].sort().reverse();
   const query = normalizeText(filter.query);
   const matchesFilters = (entry) => {
     if (filter.month !== 'all' && entry.competenceMonth !== filter.month) return false;
@@ -309,17 +278,18 @@ export function renderEntries(state, ui) {
     if (filter.direction === 'expense' && entry.amountCents <= 0) return false;
     if (filter.direction === 'credit' && entry.amountCents >= 0) return false;
     if (filter.debtorId !== 'all' && entry.debtorId !== filter.debtorId) return false;
-    if (entry.projected && filter.debtorId !== 'all') return false;
     if (!query) return true;
     const haystack = normalizeText(`${entry.description} ${entry.categoryName} ${entry.debtorName || ''} ${entry.methodLabel} ${entry.cardName || ''}`);
     return haystack.includes(query);
   };
-  const visible = [...all, ...projectedAll]
+  const visible = allEntries
     .filter(matchesFilters)
     .sort((a, b) => {
       if (a.date !== b.date) return a.date < b.date ? 1 : -1;
-      if (Boolean(a.projected) !== Boolean(b.projected)) return a.projected ? 1 : -1;
-      return (a.createdAt || '') < (b.createdAt || '') ? 1 : -1;
+      const ac = a.createdAt || '';
+      const bc = b.createdAt || '';
+      if (ac !== bc) return ac < bc ? 1 : -1;
+      return (a.id || '').localeCompare(b.id || '');
     });
 
   const monthOptions = [`<option value="all"${filter.month === 'all' ? ' selected' : ''}>Todos os meses</option>`]
@@ -400,7 +370,7 @@ export function renderEntries(state, ui) {
   </form>`;
 
   let listHtml;
-  if (all.length === 0 && projectedAll.length === 0) {
+  if (allEntries.length === 0 && scopeEntries.length === 0 && state.entries.length === 0) {
     listHtml = emptyState({
       title: 'Nenhum lançamento ainda',
       text: 'Lance uma despesa manualmente ou importe a fatura do cartão e os gastos em débito/PIX.',
@@ -413,7 +383,7 @@ export function renderEntries(state, ui) {
       actions: '<button type="button" class="btn btn-sm" data-action="clear-entry-filter">Limpar filtros</button>',
     });
   } else {
-    const totalCount = all.length + projectedAll.length;
+    const totalCount = allEntries.length;
     listHtml = `${entriesTable(visible, state, ui.inlineEditEntryId)}
       <p class="table-summary">Mostrando ${visible.length} de ${totalCount} lançamento(s).</p>`;
   }
@@ -424,7 +394,7 @@ export function renderEntries(state, ui) {
       ${sectionHead({
         id: 'all-entries-title',
         title: 'Movimentos',
-        subtitle: 'Filtre por competência, categoria, cartão, forma, reembolsável, tipo ou devedor.',
+        subtitle: 'Filtre por competência, categoria, cartão, forma, reembolsável, tipo ou devedor. Parcelas e recorrências automáticas aparecem como gastos realizados e podem ser excluídas pelo ícone de lixeira.',
       })}
       ${filterForm}
       ${listHtml}

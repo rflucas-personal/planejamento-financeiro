@@ -130,7 +130,7 @@ test('planeja o mês: receitas, orçamentos, cartão por competência, débito p
   await expect(mercadoRow).toContainText('R$ 550,00');
 });
 
-test('compra parcelada, recorrência, previsão, projeção e pausa', async ({ page }) => {
+test('compra parcelada e recorrência são realizadas automaticamente, com projeção, pausa e exclusão', async ({ page }) => {
   await openApp(page);
   await createCard(page);
   await gotoRoute(page, 'compromissos');
@@ -150,30 +150,22 @@ test('compra parcelada, recorrência, previsão, projeção e pausa', async ({ p
 
   const purchaseCard = page.locator('[data-testid="purchase-card"]', { hasText: 'Notebook Teste' });
   await expect(purchaseCard).toContainText('R$ 1.000,00');
-  await expect(purchaseCard).toContainText('0 de 3 lançadas');
-  await expect(page.locator('section[aria-labelledby="forecast-title"]')).toContainText('Notebook Teste (1/3)');
-  await expect(page.locator('section[aria-labelledby="forecast-title"]')).toContainText('R$ 333,34');
+  await expect(purchaseCard).toContainText('3 de 3 lançadas');
+  await expect(purchaseCard).toContainText('3 automática(s) · 0 com lançamento real');
+  const autoSection = page.locator('section[aria-labelledby="auto-title"]');
+  await expect(page.locator('#auto-title')).toHaveText('Automáticos em Agosto de 2026');
+  await expect(autoSection).toContainText('Notebook Teste (1/3)');
+  await expect(autoSection).toContainText('R$ 333,34');
+  await expect(autoSection).toContainText('Automático');
+  await expect(page.getByRole('button', { name: 'Lançar', exact: true })).toHaveCount(0);
 
-  // Lança a primeira parcela pela previsão
-  await page.locator('section[aria-labelledby="forecast-title"] tr', { hasText: 'Notebook Teste (1/3)' })
-    .getByRole('button', { name: 'Lançar' }).click();
-  await expect(page.locator('#dialog-title')).toHaveText('Lançar parcela');
-  await expect(page.locator('#entry-description')).toHaveValue('Notebook Teste (1/3)');
-  await expect(page.locator('#entry-amount')).toHaveValue('333,34');
-  await page.locator('#dialog-submit').click();
-  await expect(page.locator('#app-dialog')).toBeHidden();
-  await waitSaved(page);
-
-  await expect(purchaseCard).toContainText('1 de 3 lançadas');
-  const forecastSection = page.locator('section[aria-labelledby="forecast-title"]');
-  // A parcela 2/3 vence em setembro; agosto não deve prever nada desta compra.
-  await expect(forecastSection).not.toContainText('Notebook Teste');
-  await expect(forecastSection).toContainText('Nenhuma parcela ou recorrência pendente');
-
-  // Projeção: setembro e outubro carregam as parcelas restantes
+  // Projeção: setembro e outubro carregam as parcelas restantes já realizadas.
   const projectionRow = (month) => page.locator('section[aria-labelledby="projection-title"] tr', { hasText: month });
+  const projection = page.locator('section[aria-labelledby="projection-title"]');
+  await expect(projection.locator('thead')).toContainText('Realizado');
   await expect(projectionRow('Setembro de 2026')).toContainText('R$ 333,33');
   await expect(projectionRow('Outubro de 2026')).toContainText('R$ 333,33');
+  await expect(projectionRow('Setembro de 2026')).toContainText('R$ 333,33');
 
   // Recorrência mensal
   await page.getByRole('button', { name: 'Nova recorrência' }).first().click();
@@ -188,80 +180,71 @@ test('compra parcelada, recorrência, previsão, projeção e pausa', async ({ p
   await expect(page.locator('#app-dialog')).toBeHidden();
   await waitSaved(page);
 
-  await expect(forecastSection).toContainText('Aluguel Teste');
-  await expect(forecastSection.locator('tr', { hasText: 'Aluguel Teste' })).toContainText('Moradia');
-  await expect(forecastSection).toContainText('R$ 1.200,00');
+  await expect(autoSection).toContainText('Aluguel Teste');
+  await expect(autoSection.locator('tr', { hasText: 'Aluguel Teste' })).toContainText('Moradia');
+  await expect(autoSection).toContainText('R$ 1.200,00');
   const recurringRow = page.locator('section[aria-labelledby="recurring-title"] tr', { hasText: 'Aluguel Teste' });
   await expect(recurringRow).toContainText('Ativa');
 
-  await recurringRow.getByRole('button', { name: 'Lançar' }).click();
-  await expect(page.locator('#dialog-title')).toHaveText('Lançar recorrência');
-  await page.locator('#dialog-submit').click();
-  await expect(page.locator('#app-dialog')).toBeHidden();
-  await waitSaved(page);
+  // No mês corrente, ambos aparecem como gasto realizado automático no orçamento.
+  await gotoRoute(page, 'mes');
+  const entriesSection = page.locator('section[aria-labelledby="entries-title"]');
+  await expect(page.locator('#view .page-head h1')).toHaveText('Agosto de 2026');
+  await expect(entriesSection.locator('[data-testid="auto-entry"]')).toHaveCount(2);
+  await expect(entriesSection).toContainText('Notebook Teste (1/3)');
+  await expect(entriesSection).toContainText('Aluguel Teste');
+  await expect(page.locator('[data-testid="summary-budgets-realized"]')).toContainText('R$ 1.533,34');
+  await expect(page.locator('[data-testid="summary-budgets-auto"]')).toContainText('R$ 1.533,34');
+  await expect(page.locator('.summary-realized')).toContainText('R$ 1.533,34');
+  await expect(page.locator('.summary-forecast')).toContainText('Automáticos neste mês');
+  await expect(page.locator('.budget-row', { hasText: 'Casa' }).first()).toContainText('R$ 333,34');
+  await expect(page.locator('.budget-row', { hasText: 'Moradia' }).first()).toContainText('R$ 1.200,00');
 
-  await expect(forecastSection).not.toContainText('Aluguel Teste');
-  await expect(forecastSection).not.toContainText('Notebook Teste');
+  // Mês futuro também considera parcelas e recorrências no realizado.
+  await page.getByRole('button', { name: 'Próximo mês' }).click();
+  await expect(page.locator('#view .page-head h1')).toHaveText('Setembro de 2026');
+  const sepEntries = page.locator('section[aria-labelledby="entries-title"]');
+  await expect(sepEntries.locator('[data-testid="auto-entry"]')).toHaveCount(2);
+  await expect(sepEntries).toContainText('Notebook Teste (2/3)');
+  await expect(sepEntries).toContainText('Aluguel Teste');
+  await expect(page.locator('[data-testid="summary-budgets-realized"]')).toContainText('R$ 1.533,33');
+  await expect(page.locator('[data-testid="summary-budgets-auto"]')).toContainText('R$ 1.533,33');
+  await expect(page.locator('.budget-row', { hasText: 'Casa' }).first()).toContainText('R$ 333,33');
+  await expect(page.locator('.budget-row', { hasText: 'Moradia' }).first()).toContainText('R$ 1.200,00');
 
-  // Pausar: some da previsão do mês seguinte
+  // Pausar: a recorrência some da ocorrência do mês seguinte.
+  await gotoRoute(page, 'compromissos');
   await recurringRow.getByRole('button', { name: 'Pausar' }).click();
   await waitSaved(page);
   await expect(recurringRow).toContainText('Pausada');
-  await page.getByRole('button', { name: 'Próximo mês' }).click();
-  await expect(page.locator('#forecast-title')).toHaveText('Previstos em Setembro de 2026');
-  const nextForecast = page.locator('section[aria-labelledby="forecast-title"]');
-  await expect(nextForecast).toContainText('Notebook Teste (2/3)');
-  await expect(nextForecast).not.toContainText('Aluguel Teste');
-  await page.getByRole('button', { name: 'Hoje', exact: true }).click();
+  await expect(page.locator('#auto-title')).toHaveText('Automáticos em Setembro de 2026');
+  await expect(autoSection).toContainText('Notebook Teste (2/3)');
+  await expect(autoSection).not.toContainText('Aluguel Teste');
 
-  // Retomar volta a prever no mês corrente? Já existe lançamento em agosto, então não duplica.
+  // Retomar volta a considerar a recorrência no mês.
   await recurringRow.getByRole('button', { name: 'Retomar' }).click();
   await waitSaved(page);
   await expect(recurringRow).toContainText('Ativa');
-  await expect(forecastSection).not.toContainText('Aluguel Teste');
+  await expect(autoSection).toContainText('Aluguel Teste');
+  await page.getByRole('button', { name: 'Hoje', exact: true }).click();
 
-  // Excluir recorrência mantém histórico e libera a previsão futura
+  // Excluir recorrência remove as ocorrências automáticas futuras.
   await recurringRow.getByRole('button', { name: 'Excluir recorrência Aluguel Teste' }).click();
   await expect(page.locator('#dialog-title')).toHaveText('Excluir recorrência');
   await page.locator('#dialog-submit').click();
   await expect(page.locator('#app-dialog')).toBeHidden();
   await waitSaved(page);
   await expect(page.locator('section[aria-labelledby="recurring-title"]')).toContainText('Nenhuma despesa recorrente');
+  await expect(autoSection).not.toContainText('Aluguel Teste');
+  await expect(autoSection).toContainText('Notebook Teste (1/3)');
 
-  // Compra com parcela lançada não pode ser excluída
-  await expect(purchaseCard.getByRole('button', { name: 'Excluir compra' })).toBeDisabled();
-
-  // Lançar próxima parcela direto do cartão da compra
-  await purchaseCard.getByRole('button', { name: 'Lançar próxima parcela' }).click();
-  await expect(page.locator('#dialog-title')).toHaveText('Lançar próxima parcela');
-  await expect(page.locator('#entry-description')).toHaveValue('Notebook Teste (2/3)');
+  // Compra sem lançamentos reais pode ser excluída e leva as ocorrências automáticas.
+  await expect(purchaseCard.getByRole('button', { name: 'Excluir compra' })).toBeEnabled();
+  await purchaseCard.getByRole('button', { name: 'Excluir compra' }).click();
+  await expect(page.locator('#dialog-title')).toHaveText('Excluir compra parcelada');
   await page.locator('#dialog-submit').click();
   await expect(page.locator('#app-dialog')).toBeHidden();
   await waitSaved(page);
-  await expect(purchaseCard).toContainText('2 de 3 lançadas');
-  await expect(forecastSection).not.toContainText('Notebook Teste');
-
-  // Mês corrente mostra a parcela lançada em agosto; 2/3 foi para setembro.
-  await gotoRoute(page, 'mes');
-  await expect(page.locator('.summary-forecast')).toContainText('Nenhuma parcela ou recorrência pendente');
-  const entriesSection = page.locator('section[aria-labelledby="entries-title"]');
-  await expect(entriesSection).toContainText('Notebook Teste (1/3)');
-  await expect(entriesSection).not.toContainText('Notebook Teste (2/3)');
-  await expect(entriesSection).toContainText('Aluguel Teste');
-  await expect(entriesSection).not.toContainText('R$ 333,33');
-
-  // Setembro mostra a parcela 2/3 lançada e a 3/3 ainda prevista.
-  await page.getByRole('button', { name: 'Próximo mês' }).click();
-  await expect(page.locator('#view .page-head h1')).toHaveText('Setembro de 2026');
-  const sepEntries = page.locator('section[aria-labelledby="entries-title"]');
-  await expect(sepEntries).toContainText('Notebook Teste (2/3)');
-  await expect(sepEntries).toContainText('R$ 333,33');
-  const sepBudgets = page.locator('section[aria-labelledby="budgets-title"]');
-  await expect(sepBudgets).toContainText('R$ 333,33');
-  await gotoRoute(page, 'compromissos');
-  await expect(page.locator('#forecast-title')).toHaveText('Previstos em Setembro de 2026');
-  await expect(page.locator('section[aria-labelledby="forecast-title"]')).not.toContainText('Notebook Teste');
-  await page.getByRole('button', { name: 'Próximo mês' }).click();
-  await expect(page.locator('#forecast-title')).toHaveText('Previstos em Outubro de 2026');
-  await expect(page.locator('section[aria-labelledby="forecast-title"]')).toContainText('Notebook Teste (3/3)');
+  await expect(page.locator('section[aria-labelledby="purchases-title"]')).toContainText('Nenhuma compra parcelada');
+  await expect(autoSection).toContainText('Nada automático para este mês');
 });

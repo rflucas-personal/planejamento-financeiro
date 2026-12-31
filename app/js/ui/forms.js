@@ -125,7 +125,7 @@ export function openBudgetsDialog(app) {
   const ui = app.ui;
   app.openDialog({
     title: `Orçamentos de ${monthWithCapital(ui.month)}`,
-    description: `${planDialogNote(app.state, ui.month)} Deixe vazio para não definir orçamento. O teto é total da categoria e já inclui recorrências e parcelas previstas; não some por cima.`,
+    description: `${planDialogNote(app.state, ui.month)} Deixe vazio para não definir orçamento. O teto é total da categoria; parcelas e recorrências automáticas entram no realizado e consomem esse teto, não somam por cima.`,
     submitLabel: 'Salvar orçamentos',
     body: () => {
       const budgets = planFor(app.state, ui.month).budgets || {};
@@ -614,7 +614,7 @@ export function openPurchaseDialog(app) {
     + options(st.cards.map((c) => ({ value: c.id, label: c.name })), st.cards[0]?.id || '');
   app.openDialog({
     title: 'Nova compra parcelada',
-    description: 'A compra vira um cronograma: cada parcela é prevista no mês da sua fatura até ser lançada ou importada. O valor é dividido em centavos inteiros; a diferença de arredondamento fica nas primeiras parcelas.',
+    description: 'A compra vira um cronograma: cada parcela entra automaticamente como gasto realizado no mês da sua fatura. Para mudar ou cancelar uma parcela, exclua a ocorrência no mês. O valor é dividido em centavos inteiros; a diferença de arredondamento fica nas primeiras parcelas.',
     submitLabel: 'Criar compra',
     body: `<div class="form-grid">
         ${fieldText('purchase-description', 'Descrição', { required: true, autofocus: true, placeholder: 'Ex.: Notebook' })}
@@ -640,7 +640,7 @@ export function openPurchaseDialog(app) {
       const next = addPurchase(app.state, {
         description, totalCents, installmentCount, firstInvoiceMonth, cardId, categoryId,
       }, app.ctx);
-      app.commit(next, 'Compra parcelada criada. As próximas parcelas entram como previsão.');
+      app.commit(next, 'Compra parcelada criada. As parcelas entram automaticamente como gasto realizado.');
     },
   });
 }
@@ -659,7 +659,7 @@ export function openRecurringDialog(app, id = null) {
     + options(st.cards.map((c) => ({ value: c.id, label: c.name })), defaultCardId);
   app.openDialog({
     title: existing ? 'Editar recorrência' : 'Nova recorrência',
-    description: 'A recorrência ocupa o orçamento da categoria como previsão em cada mês enquanto estiver ativa e ainda não tiver lançamento vinculado naquele mês.',
+    description: 'A recorrência entra automaticamente como gasto realizado e ocupa o orçamento da categoria em cada mês enquanto estiver ativa. Para mudar ou cancelar um mês, exclua a ocorrência no mês.',
     submitLabel: existing ? 'Salvar recorrência' : 'Criar recorrência',
     body: `<div class="form-grid">
         ${fieldText('recurring-description', 'Descrição', { value: existing?.description || '', required: true, autofocus: true, placeholder: 'Ex.: Aluguel' })}
@@ -670,7 +670,7 @@ export function openRecurringDialog(app, id = null) {
         ${fieldText('recurring-day', 'Dia do mês', { value: String(existing?.day ?? 5), required: true, type: 'number', attrs: 'min="1" max="31" step="1" inputmode="numeric"', hint: 'Em meses mais curtos, o dia é ajustado para o último dia.' })}
         ${fieldText('recurring-start', 'Mês de início', { value: existing?.startMonth || app.ui.month, type: 'month', required: true })}
         ${fieldText('recurring-end', 'Mês de término (opcional)', { value: existing?.endMonth || '', type: 'month', hint: 'Deixe vazio para continuar sem fim.' })}
-        ${fieldCheckbox('recurring-active', 'Ativa', { checked: existing ? existing.active : true, hint: 'Pausada, deixa de gerar previsão sem apagar o histórico.', wrapperClass: 'span-2' })}
+        ${fieldCheckbox('recurring-active', 'Ativa', { checked: existing ? existing.active : true, hint: 'Pausada, deixa de gerar ocorrências automáticas sem apagar o histórico.', wrapperClass: 'span-2' })}
       </div>`,
     onMount: (dialog) => {
       const form = dialog.querySelector('#dialog-form');

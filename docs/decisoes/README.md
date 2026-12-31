@@ -16,3 +16,4 @@ Registro curto das decisões que moldam o Planejamento Financeiro. Cada ADR é i
 | [0010](0010-plano-mensal-herdado-ate-edicao.md) | Plano mensal herdado até edição | aceito |
 | [0011](0011-cor-por-categoria-com-paleta-e-csp.md) | Cor por categoria com paleta e CSP | aceito |
 | [0012](0012-orcamentos-vinculados-a-reservas-e-receitas-recebidas.md) | Orçamentos vinculados a reservas e receitas recebidas | aceito |
+| [0013](0013-ocorrencias-automaticas-como-realizado.md) | Parcelas e recorrências como ocorrências automáticas realizadas | aceito |

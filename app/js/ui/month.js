@@ -53,7 +53,7 @@ function budgetTable(rows) {
         <td data-label="Restante" class="num">${row.remainingCents < 0
           ? `<span class="text-red">${esc(formatBRL(row.remainingCents))}</span>`
           : esc(formatBRL(row.remainingCents))}</td>
-        <td data-label="Previsto" class="num">${row.forecastCents > 0 ? esc(formatBRL(row.forecastCents)) : '—'}</td>
+        <td data-label="Automático" class="num">${row.autoCents > 0 ? esc(formatBRL(row.autoCents)) : '—'}</td>
       </tr>`;
     }
   }
@@ -65,12 +65,12 @@ function budgetTable(rows) {
           <th scope="col" class="num">Orçado</th>
           <th scope="col" class="num">Realizado</th>
           <th scope="col" class="num">Restante</th>
-          <th scope="col" class="num">Previsto</th>
+          <th scope="col" class="num">Automático</th>
         </tr></thead>
         <tbody>${body}</tbody>
       </table>
     </div>
-    <p class="table-note">Realizado mostra só a parte paga pelo salário. O que a reserva cobriu aparece como anotação e não consome o orçamento. Previsto são parcelas e recorrências ainda não lançadas.</p>
+    <p class="table-note">Realizado mostra a parte paga pelo salário, já incluindo parcelas e recorrências automáticas (coluna Automático). O que a reserva cobriu aparece como anotação e não consome o orçamento.</p>
   </div>`;
 }
 
@@ -153,8 +153,8 @@ function movementMatchesFilter(entry, filter) {
       return false;
     }
   }
-  if (filter.kind === 'actual' && entry.projected) return false;
-  if (filter.kind === 'projected' && !entry.projected) return false;
+  if (filter.kind === 'manual' && entry.auto) return false;
+  if (filter.kind === 'auto' && !entry.auto) return false;
   if (filter.kind === 'credit' && !(entry.amountCents < 0)) return false;
   const query = normalizeText(filter.query);
   if (!query) return true;
@@ -180,7 +180,6 @@ function sortMovements(entries, sort) {
     else if (typeof av === 'string' && typeof bv === 'string') cmp = av.localeCompare(bv, 'pt-BR');
     if (cmp === 0) {
       if (a.date !== b.date) cmp = a.date < b.date ? 1 : -1;
-      else if (Boolean(a.projected) !== Boolean(b.projected)) cmp = a.projected ? 1 : -1;
       else cmp = (a.id || '').localeCompare(b.id || '');
     }
     return sort.dir === 'asc' ? cmp : -cmp;
@@ -205,8 +204,8 @@ function movementFilterRow(state, filter, hasFilter) {
   ].join('');
   const kindOptions = [
     ['all', 'Todos os tipos'],
-    ['actual', 'Reais'],
-    ['projected', 'Previstos'],
+    ['manual', 'Lançamentos manuais'],
+    ['auto', 'Automáticos'],
     ['credit', 'Estornos e créditos'],
   ].map(([value, label]) => `<option value="${value}"${filter.kind === value ? ' selected' : ''}>${esc(label)}</option>`).join('');
   return `<tr class="movement-filter-row">
@@ -222,28 +221,9 @@ function movementFilterRow(state, filter, hasFilter) {
 function entriesTable(entries, state, inlineEditId = null, options = /** @type {{ filter?: any, sort?: any, totalCount?: number }} */ ({})) {
   const { filter, sort, totalCount = entries.length } = options;
   const rows = entries.map((entry) => {
-    if (entry.projected) {
-      const meta = entry.forecastKind === 'installment'
-        ? `Parcela ${entry.installmentNumber}/${entry.installmentTotal} · ${entry.cardName || 'cartão'}`
-        : `Recorrente · ${entry.methodLabel}${entry.cardName ? ` · ${entry.cardName}` : ''}`;
-      return `<tr class="projected-row" data-testid="projected-entry">
-        <td data-label="Data">${esc(formatDateShort(entry.date))}</td>
-        <td data-label="Descrição">
-          <div class="cell-main">
-            <strong>${esc(entry.description)}</strong>
-            <div class="cell-notes">${chip('Previsto', 'neutral')} <span>${esc(meta)}</span></div>
-          </div>
-        </td>
-        <td data-label="Categoria">${categoryTag(entry.categoryName, entry.categoryColor)}</td>
-        <td data-label="Forma">${esc(entry.methodLabel)}</td>
-        <td data-label="Valor" class="num">${esc(formatBRL(entry.amountCents))}</td>
-        <td class="cell-actions" data-label="Ações">
-          <button type="button" class="btn btn-sm" data-action="launch-forecast" data-source-id="${esc(entry.sourceId)}" data-month="${esc(entry.competenceMonth)}">Lançar</button>
-        </td>
-      </tr>`;
-    }
-    if (inlineEditId === entry.id) return inlineEntryRow(entry, state);
+    if (!entry.auto && inlineEditId === entry.id) return inlineEntryRow(entry, state);
     const badges = [];
+    if (entry.auto) badges.push(chip('Automático', 'neutral'));
     if (entry.reimbursable) badges.push(chip('Reembolsável', 'terra'));
     if (entry.reservedCents > 0) badges.push(chip('Reserva', 'blue'));
     const meta = [];
@@ -255,7 +235,7 @@ function entriesTable(entries, state, inlineEditId = null, options = /** @type {
     }
     const negative = entry.amountCents < 0;
     const method = entry.method === 'card' && entry.cardName ? `${entry.methodLabel} · ${entry.cardName}` : entry.methodLabel;
-    return `<tr>
+    return `<tr${entry.auto ? ` class="auto-row" data-testid="auto-entry" data-auto-kind="${esc(entry.autoKind || '')}"` : ''}>
       <td data-label="Data">${esc(formatDateShort(entry.date))}</td>
       <td data-label="Descrição">
         <div class="cell-main">
@@ -268,8 +248,10 @@ function entriesTable(entries, state, inlineEditId = null, options = /** @type {
       <td data-label="Forma">${esc(method)}</td>
       <td data-label="Valor" class="num ${negative ? 'text-green-strong' : ''}">${esc(formatBRL(entry.amountCents))}</td>
       <td class="cell-actions" data-label="Ações">
-        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="start-inline-entry" data-id="${esc(entry.id)}" aria-label="Editar na tabela ${esc(entry.description)}" title="Editar na tabela">${icon('edit', 16)}</button>
-        <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-delete-entry" data-id="${esc(entry.id)}" aria-label="Excluir lançamento ${esc(entry.description)}" title="Excluir lançamento">${icon('trash', 16)}</button>
+        ${entry.auto
+          ? `<button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-skip-auto-occurrence" data-kind="${esc(entry.autoKind)}" data-purchase-id="${esc(entry.purchaseId || '')}" data-installment-number="${esc(entry.installmentNumber || '')}" data-recurring-id="${esc(entry.recurringId || '')}" data-month="${esc(entry.competenceMonth)}" aria-label="Excluir ocorrência ${esc(entry.description)}" title="Excluir ocorrência">${icon('trash', 16)}</button>`
+          : `<button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="start-inline-entry" data-id="${esc(entry.id)}" aria-label="Editar na tabela ${esc(entry.description)}" title="Editar na tabela">${icon('edit', 16)}</button>
+             <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-delete-entry" data-id="${esc(entry.id)}" aria-label="Excluir lançamento ${esc(entry.description)}" title="Excluir lançamento">${icon('trash', 16)}</button>`}
       </td>
     </tr>`;
   }).join('');
@@ -316,9 +298,8 @@ function invoiceCards(invoices) {
     <dl class="invoice-split">
       <div><dt>Doméstico</dt><dd>${esc(formatBRL(inv.domesticCents))}</dd></div>
       <div><dt>Reembolsável</dt><dd>${esc(formatBRL(inv.reimbursableCents))}</dd></div>
-      <div><dt>Previsto</dt><dd>${esc(formatBRL(inv.forecastCents))}</dd></div>
     </dl>
-    <p class="help">${inv.entryCount} lançamento(s) na fatura. O previsto ainda não foi lançado.</p>
+    <p class="help">${inv.entryCount} lançamento(s) na fatura, incluindo parcelas e recorrências automáticas.</p>
   </article>`).join('')}</div>`;
 }
 
@@ -355,11 +336,11 @@ export function renderMonth(state, ui) {
     ? budgetTable(m.budgetRows)
     : emptyState({
       title: 'Nenhum orçamento definido neste mês',
-      text: 'Defina um teto por categoria. Recorrências e parcelas previstas ocupam esse teto; não são um segundo orçamento.',
+      text: 'Defina um teto por categoria. Parcelas e recorrências automáticas entram no realizado e ocupam esse teto; não são um segundo orçamento.',
       actions: budgetsAction,
     });
 
-  const allMovements = [...m.entries, ...m.projectedEntries];
+  const allMovements = m.entries;
   const movementFilter = {
     date: '',
     query: '',
@@ -386,26 +367,27 @@ export function renderMonth(state, ui) {
       actions: `<button type="button" class="btn btn-primary btn-sm" data-action="open-entry">${icon('plus', 16)} Lançar despesa</button><a class="btn btn-sm" href="#/importar">Importar</a>`,
     });
 
-  const forecastNote = m.forecastTotalCents > 0
-    ? `Previsto neste mês: ${formatBRL(m.forecastTotalCents)} ainda não lançado (parcelas ${formatBRL(m.forecastInstallmentsCents)} · recorrências ${formatBRL(m.forecastRecurringCents)}).`
-    : 'Nenhuma parcela ou recorrência pendente de lançamento neste mês.';
+  const autoNote = m.autoTotalCents > 0
+    ? `Automáticos neste mês: ${formatBRL(m.autoTotalCents)} já incluídos no realizado (parcelas ${formatBRL(m.autoInstallmentsCents)} · recorrências ${formatBRL(m.autoRecurringCents)}).`
+    : 'Nenhuma parcela ou recorrência automática neste mês.';
 
   const projectionHtml = `<div class="card table-card">
     <div class="table-wrap">
       <table class="data-table responsive-table">
         <thead><tr>
           <th scope="col">Mês</th><th scope="col" class="num">Parcelas</th><th scope="col" class="num">Recorrências</th>
-          <th scope="col" class="num">Previsto</th><th scope="col" class="num">Sobra planejada</th>
+          <th scope="col" class="num">Realizado</th><th scope="col" class="num">Sobra planejada</th>
         </tr></thead>
         <tbody>${projections.map((p) => `<tr>
           <td data-label="Mês"><button type="button" class="link-btn" data-action="set-month" data-month="${esc(p.month)}">${esc(monthWithCapital(p.month))}</button></td>
-          <td data-label="Parcelas" class="num">${esc(formatBRL(p.forecastInstallmentsCents))}</td>
-          <td data-label="Recorrências" class="num">${esc(formatBRL(p.forecastRecurringCents))}</td>
-          <td data-label="Previsto" class="num"><strong>${esc(formatBRL(p.forecastTotalCents))}</strong></td>
+          <td data-label="Parcelas" class="num">${esc(formatBRL(p.installmentAutoCents))}</td>
+          <td data-label="Recorrências" class="num">${esc(formatBRL(p.recurringAutoCents))}</td>
+          <td data-label="Realizado" class="num"><strong>${esc(formatBRL(p.domesticSpentTotalCents))}</strong></td>
           <td data-label="Sobra planejada" class="num ${p.plannedLeftoverCents < 0 ? 'text-red' : ''}">${p.incomeTotalCents === 0 && p.budgetsTotalCents === 0 ? '<span class="muted">sem plano</span>' : esc(formatBRL(p.plannedLeftoverCents))}</td>
         </tr>`).join('')}</tbody>
       </table>
     </div>
+    <p class="table-note">Parcelas e recorrências automáticas já entram como gasto realizado em cada mês.</p>
   </div>`;
 
   const goalsHtml = goals.length
@@ -446,7 +428,7 @@ export function renderMonth(state, ui) {
           <p class="summary-value">${esc(formatBRL(m.budgetsTotalCents))}</p>
           <p class="summary-note">Teto total das categorias</p>
           <p class="summary-realized-inline" data-testid="summary-budgets-realized">Realizado: <strong>${esc(formatBRL(m.domesticSpentTotalCents))}</strong></p>
-          <p class="summary-realized-inline" data-testid="summary-budgets-forecast">Previsto: <strong>${esc(formatBRL(m.forecastTotalCents))}</strong></p>
+          <p class="summary-realized-inline" data-testid="summary-budgets-auto">Automáticos: <strong>${esc(formatBRL(m.autoTotalCents))}</strong></p>
           <button type="button" class="link-btn" data-action="open-budgets">Definir orçamentos</button>
         </div>
         <div class="summary-cell">
@@ -471,7 +453,7 @@ export function renderMonth(state, ui) {
         <span><strong>${esc(formatBRL(m.contributionsMadeCents))}</strong> aportados</span>
         ${m.reimbursableTotalCents > 0 ? `<span><strong>${esc(formatBRL(m.reimbursableTotalCents))}</strong> reembolsáveis (fora do orçamento)</span>` : ''}
       </div>
-      <p class="summary-forecast">${esc(forecastNote)}</p>
+      <p class="summary-forecast">${esc(autoNote)}</p>
     </section>
 
     <section class="section" aria-labelledby="allocations-title">
@@ -486,7 +468,7 @@ export function renderMonth(state, ui) {
     </section>
 
     <section class="section" aria-labelledby="budgets-title">
-      ${sectionHead({ id: 'budgets-title', title: 'Orçamentos', subtitle: 'Teto por categoria neste mês, com realizado do salário e previsão de compromissos; agrupados por reserva.', action: budgetsAction })}
+      ${sectionHead({ id: 'budgets-title', title: 'Orçamentos', subtitle: 'Teto por categoria neste mês, com realizado do salário (incluindo parcelas e recorrências automáticas); agrupados por reserva.', action: budgetsAction })}
       ${budgetsHtml}
     </section>
 
@@ -494,7 +476,7 @@ export function renderMonth(state, ui) {
       ${sectionHead({
         id: 'entries-title',
         title: 'Movimentos do mês',
-        subtitle: 'Lançamentos reais e previstos (parcelas e recorrências) com competência neste mês.',
+        subtitle: 'Lançamentos do mês, incluindo parcelas e recorrências automáticas. Exclua uma ocorrência automática se o gasto mudou ou não aconteceu.',
         action: `<button type="button" class="btn btn-sm" data-action="open-entry">${icon('plus', 16)} Novo lançamento</button>`,
       })}
       ${entriesHtml}
@@ -509,7 +491,7 @@ export function renderMonth(state, ui) {
       ${sectionHead({
         id: 'projection-title',
         title: 'Próximos meses',
-        subtitle: 'Compromissos já previstos por parcelas e recorrências, sem contar o realizado.',
+        subtitle: 'Parcelas e recorrências automáticas já consideradas como gasto realizado em cada mês.',
         action: '<a class="btn btn-sm" href="#/compromissos">Ver compromissos</a>',
       })}
       ${projectionHtml}

@@ -32,7 +32,7 @@ test('movimentos do mês: filtros no cabeçalho e ordenação por coluna', async
   await expect(page.locator('#app-dialog')).toBeHidden();
   await waitSaved(page);
 
-  // Recorrência prevista no mesmo mês para testar filtro de situação e ordenação.
+  // Recorrência automática no mesmo mês para testar filtro de situação e ordenação.
   await gotoRoute(page, 'compromissos');
   await page.getByRole('button', { name: 'Nova recorrência' }).first().click();
   await page.locator('#recurring-description').fill('Recorrente D');
@@ -83,11 +83,12 @@ test('movimentos do mês: filtros no cabeçalho e ordenação por coluna', async
   await expect(section).not.toContainText('Cartão C');
   await page.locator('[data-action="clear-month-movement-filters"]').click();
 
-  // Filtro de situação: previstos e reais.
-  await page.locator('[data-month-filter="kind"]').selectOption('projected');
+  // Filtro de situação: automáticos e lançamentos manuais.
+  await page.locator('[data-month-filter="kind"]').selectOption('auto');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('Recorrente D');
-  await page.locator('[data-month-filter="kind"]').selectOption('actual');
+  await expect(rows.first()).toContainText('Automático');
+  await page.locator('[data-month-filter="kind"]').selectOption('manual');
   await expect(rows).toHaveCount(3);
   await expect(section).not.toContainText('Recorrente D');
   await page.locator('[data-action="clear-month-movement-filters"]').click();
@@ -110,7 +111,7 @@ test('movimentos do mês: filtros no cabeçalho e ordenação por coluna', async
   await page.locator('[data-month-filter="form"]').selectOption('pix');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('Casa B');
-  await page.locator('[data-month-filter="kind"]').selectOption('projected');
+  await page.locator('[data-month-filter="kind"]').selectOption('auto');
   await expect(section).toContainText('Nenhum movimento encontrado com estes filtros.');
   await page.locator('[data-action="clear-month-movement-filters"]').click();
   await expect(rows).toHaveCount(4);

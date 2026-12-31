@@ -6,7 +6,7 @@ Direção: **mesa de planejamento**. Papel quente, tinta escura, verde de contab
 
 - **Operar, não apresentar.** A primeira dobra do Mês já mostra receita, orçamento, aportes e sobra, sem hero decorativo.
 - **Números primeiro.** Valores alinhados à direita, numerais tabulares, sinal e palavra acompanhando a cor. Nunca depender só de cor.
-- **Camadas explícitas.** Planejado, realizado, previsto e reserva têm rótulos e tratamentos próprios.
+- **Camadas explícitas.** Planejado, realizado, automático e reserva têm rótulos e tratamentos próprios.
 - **Densidade com dignidade.** Desktop 1280×800 mostra o mês inteiro sem rolagem excessiva. Celular 390×844 reorganiza em cartões; nada de rolagem horizontal da página.
 - **Formulários em diálogo.** Criação e edição acontecem em `<dialog>` com foco preso pelo navegador, cancelamento claro e erro junto ao campo.
 - **Movimento discreto.** Transições de 120–180 ms para abrir, confirmar e atualizar. `prefers-reduced-motion` remove tudo.
@@ -59,10 +59,10 @@ As fontes são arquivos locais em `app/assets/fonts/`; nenhum carregamento exter
 
 - **Resumo do mês:** faixa com quatro colunas (Receita, Orçamentos, Aportes, Sobra). A sobra é o número principal; negativa em vermelho com texto “falta”. Cada total relevante mostra também uma linha de **realizado** (gasto doméstico, aportes feitos e sobra realizada); abaixo, a faixa de realizado detalha salário, reservas, aportes e reembolsáveis.
 - **Categorias:** cada categoria tem uma cor hexadecimal editável em Ajustes; onde o nome aparece em tabelas, um ponto colorido o acompanha, sempre com o nome em texto (nunca só cor).
-- **Orçamentos:** agrupados por reserva; cada linha tem nome, valor orçado, realizado, restante, previsto e barra fina. Reserva usada aparece como anotação, fora do consumo do orçamento. Estouro é textual (“excedeu R$ …”).
+- **Orçamentos:** agrupados por reserva; cada linha tem nome, valor orçado, realizado (já com parcelas e recorrências automáticas), restante, automático e barra fina. Reserva usada aparece como anotação, fora do consumo do orçamento. Estouro é textual (“excedeu R$ …”).
 - **Alocações por reserva:** tabela no Mês com saldo, planejado, realizado e pendente de cada objetivo; Emergência mostra a sobra e o transbordo. O botão “Confirmar movimentos do mês” abre diálogo com valores editáveis de aportes e resgates — transferências, não despesas.
 - **Tabelas:** cabeçalho em caixa alta pequena com `letter-spacing`, linhas de 44 px, divisórias de 1 px, números tabulares. No celular viram cartões com título, valor e metadados, mantendo acima os controles do cabeçalho. O lápis transforma a linha em edição inline (data, descrição, valor, categoria, reembolsável/devedor) com Salvar, Cancelar e “Mais opções” para o diálogo completo. Em Movimentos do mês, o cabeçalho ordena por coluna (com `aria-sort`) e traz uma linha de filtros por data, descrição, categoria, forma/cartão e situação.
-- **Chips:** apenas para estado (Reembolsável, Recebido, Meta atingida, Reserva, Estimado, Previsto, Duplicado). Cores semânticas com texto. Movimentos previstos aparecem nas tabelas com chip “Previsto” e ação “Lançar”, separados dos reais.
+- **Chips:** apenas para estado (Automático, Reembolsável, Recebido, Meta atingida, Reserva, Duplicado). Cores semânticas com texto. Ocorrências automáticas aparecem nas tabelas com chip “Automático” e ação de excluir ocorrência; não têm edição inline nem botão de lançar.
 - **Diálogos:** título em fonte display, formulário em grade de duas colunas no desktop e uma no mobile, rodapé com Cancelar e ação primária. Erros em texto vermelho acima do rodapé, com `role="alert"`.
 - **Vazio:** explica o próximo passo com até duas ações, sem ilustração decorativa.
 - **Toast:** canto inferior, `aria-live="polite"`, some em 4 s; erros em 7 s.

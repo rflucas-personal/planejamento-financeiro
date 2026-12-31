@@ -6,6 +6,7 @@ import { assertMonth, endOfMonthDate, monthOfDate } from './month.js';
 import { assertInt, formatBRL } from './money.js';
 import { goalBalance, drawFromGoal } from './wealth.js';
 import { planFor } from './plan.js';
+import { autoEntriesForMonth } from './occurrences.js';
 
 function checkCtx(ctx) {
   if (!ctx || typeof ctx.newId !== 'function' || typeof ctx.now !== 'function') {
@@ -86,7 +87,10 @@ function withdrawalMap(state, month) {
 export function computeAllocations(state, month) {
   assertMonth(month);
   const plan = planFor(state, month);
-  const entriesMonth = state.entries.filter((entry) => entry.competenceMonth === month);
+  const entriesMonth = [
+    ...state.entries.filter((entry) => entry.competenceMonth === month),
+    ...autoEntriesForMonth(state, month),
+  ];
   const domesticEntries = entriesMonth.filter((entry) => !entry.reimbursable);
   const salarySpentCents = domesticEntries.reduce((acc, entry) => acc + entry.amountCents - reservedForEntry(entry), 0);
   const receivedIncomeTotalCents = receivedIncomesForMonth(state, month).reduce((acc, income) => acc + income.amountCents, 0);
