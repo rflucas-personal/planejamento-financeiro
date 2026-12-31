@@ -1,0 +1,57 @@
+# Produto — Planejamento Financeiro
+
+## Plataforma
+
+Aplicação web estática, instalável como site comum, publicada no GitHub Pages. Roda em navegador moderno, sem servidor e sem build. Persistência canônica no IndexedDB do dispositivo; backup manual criptografado.
+
+## Usuários
+
+Uma família que planeja o mês a partir do salário e concentra a maior parte dos gastos em cartão de crédito. O planejamento é mensal, feito no computador; consultas e pequenos ajustes podem acontecer no celular. O idioma é português do Brasil.
+
+## Propósito
+
+Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada área pode gastar, quanto falta para cada objetivo e quanto sobra de fato. O sistema substitui uma planilha grande e ambígua por um ledger determinístico que deriva parcelas, projeções, reservas e alocações.
+
+## Contexto operacional
+
+- A renda do mês é planejada e pode ter mais de uma linha (salário, salário de outra pessoa, extras).
+- Despesas de cartão pertencem ao mês de vencimento da fatura. Débito, PIX e dinheiro pertencem ao mês da data.
+- Compras parceladas são fatos únicos com cronograma. A fatura importada baixa a previsão daquela parcela.
+- Gastos recorrentes previsíveis ocupam o orçamento da categoria; não são um segundo orçamento.
+- Compras feitas para outras pessoas ou para o Ateliê Bonjour são reembolsáveis: ficam fora do orçamento doméstico e viram valores a receber. O recebimento não é receita.
+- Reservas são objetivos com meta. Aportes param ao atingir a meta. Gastos podem usar a reserva; se faltar saldo, o restante é despesa do mês.
+- Investimentos têm saldo atualizado manualmente. Posições virtuais distribuem o ativo entre objetivos; rendimento é proporcional; realocação virtual não move dinheiro real.
+- Importações chegam por CSV canônico, inclusive arquivos produzidos por um agente a partir de prints/PDFs.
+
+## Capacidades da versão 1.0
+
+- Mês: receitas planejadas, orçamento por categoria, aportes planejados, realizado, previsto e sobra.
+- Lançamentos manuais de despesas e estornos, com forma de pagamento, vínculo opcional a parcela/recorrente, reembolsável e uso de reserva.
+- Compromissos: compras parceladas e despesas recorrentes; projeção dos próximos meses.
+- Importação de fatura de cartão e de débito/PIX/dinheiro, com regras de classificação, deduplicação e criação/vínculo de parcelamentos.
+- Reembolsáveis: devedores, recebíveis, baixa integral e resumo de valores em aberto.
+- Reservas: objetivos, metas, aportes, resgates, atualização de saldo, rendimento proporcional, realocação e uso em despesas.
+- Backup criptografado por senha (AES-GCM/PBKDF2), restauração com pré-visualização, dados de exemplo sintéticos e reinício.
+- Privacidade: zero requisições externas em execução, fontes e ativos locais, CSP restritiva.
+
+## Fora do escopo da 1.0
+
+Backend, login, nuvem, sincronização multi-dispositivo, conciliação de saldo bancário, orçamento por pessoa, rateio ou baixa parcial de reembolsável, cálculo automático de CDI, apuração de IR/come-cotas, criptografia dos dados em repouso no navegador, PDF nativo no navegador, notificações, multiusuário, IA no cliente.
+
+## Princípios de produto
+
+1. **Decidir, não só mostrar.** A tela Mês responde o que fazer com o dinheiro que entra.
+2. **Planejado, realizado e previsto são camadas distintas.** Nunca somar sem rótulo.
+3. **Uma fonte de verdade por conceito.** Categoria não é orçamento; orçamento não é reserva; recebível não é receita.
+4. **O sistema deriva o que dá para derivar.** Parcelas futuras, faltantes, totais e rendimento proporcional.
+5. **Privacidade por padrão.** O que é local não vaza por conveniência.
+6. **Densidade com legibilidade.** Tabela de planejamento densa no desktop, cartões claros no celular.
+7. **Simplicidade operacional.** Sem framework, sem build, sem dependências de runtime.
+
+## Critérios de sucesso
+
+- Um mês inteiro pode ser planejado e conferido sem tocar na planilha.
+- Reimportar a mesma fatura não duplica nada.
+- Os exemplos canônicos do domínio (parcelas, reembolsável, reserva insuficiente, meta atingida, rendimento proporcional, realocação) são cobertos por testes.
+- Backup e restauração funcionam em navegador limpo.
+- O site publicado não faz nenhuma requisição externa e não contém dados reais.

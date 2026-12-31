@@ -1,0 +1,74 @@
+# Design — Planejamento Financeiro
+
+Direção: **mesa de planejamento**. Papel quente, tinta escura, verde de contabilidade e acentos terrosos. A interface deve parecer um caderno de planejamento bem organizado, não um dashboard genérico de banco nem uma planilha cinza.
+
+## Princípios de interface
+
+- **Operar, não apresentar.** A primeira dobra do Mês já mostra receita, orçamento, aportes e sobra, sem hero decorativo.
+- **Números primeiro.** Valores alinhados à direita, numerais tabulares, sinal e palavra acompanhando a cor. Nunca depender só de cor.
+- **Camadas explícitas.** Planejado, realizado, previsto e reserva têm rótulos e tratamentos próprios.
+- **Densidade com dignidade.** Desktop 1280×800 mostra o mês inteiro sem rolagem excessiva. Celular 390×844 reorganiza em cartões; nada de rolagem horizontal da página.
+- **Formulários em diálogo.** Criação e edição acontecem em `<dialog>` com foco preso pelo navegador, cancelamento claro e erro junto ao campo.
+- **Movimento discreto.** Transições de 120–180 ms para abrir, confirmar e atualizar. `prefers-reduced-motion` remove tudo.
+
+## Tokens
+
+```css
+--paper: #f3eee3;
+--paper-deep: #e9e1d1;
+--surface: #fffdf8;
+--surface-2: #f8f3e8;
+--ink: #1e2a2b;
+--ink-2: #43514f;
+--muted: #68736e;
+--line: #d8cfbe;
+--line-strong: #b6aa95;
+
+--green: #1f5c4a;
+--green-strong: #164536;
+--green-soft: #e2eee7;
+--terra: #b5532f;
+--terra-soft: #f8e7de;
+--amber: #996515;
+--amber-soft: #f8edd4;
+--red: #a83a30;
+--red-soft: #f7e1dd;
+--blue: #2e5d78;
+--blue-soft: #e3edf3;
+
+--font-display: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+--font-body: "Public Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+
+--radius-sm: 8px;
+--radius-md: 12px;
+--radius-lg: 18px;
+--shadow-card: 0 1px 0 rgba(30, 42, 43, 0.04), 0 8px 24px rgba(30, 42, 43, 0.05);
+--shadow-dialog: 0 24px 64px rgba(30, 42, 43, 0.22);
+```
+
+As fontes são arquivos locais em `app/assets/fonts/`; nenhum carregamento externo.
+
+## Layout
+
+- **Desktop:** barra lateral fixa de 232 px com marca, navegação vertical e rodapé de privacidade. Conteúdo com largura máxima de 1320 px e respiro de 28–32 px.
+- **Mobile:** cabeçalho compacto com marca e navegação inferior fixa com seis destinos (Mês, Lançar, Importar, Futuro, Reservas, Ajustes). Área principal com 16 px de margem e `padding-bottom` para não cobrir conteúdo.
+- **Navegação:** `Mês` (painel), `Lançamentos`, `Importar`, `Compromissos` (rótulo curto no mobile: Futuro), `Reservas`, `Ajustes`.
+- **Mês:** seletor `‹ mês ›` + botão Hoje; resumo; orçamentos; movimentos do mês; próximos meses; reservas.
+
+## Componentes
+
+- **Resumo do mês:** faixa com quatro colunas (Receita, Orçamentos, Aportes, Sobra). A sobra é o número principal; negativa em vermelho com texto “falta”. Abaixo, uma linha de realizado: gasto do salário, uso de reservas e aportes feitos.
+- **Orçamentos:** agrupados por grupo; cada linha tem nome, valor orçado, realizado, restante, previsto e barra fina. Reserva usada aparece como anotação, fora do consumo do orçamento. Estouro é textual (“excedeu R$ …”).
+- **Tabelas:** cabeçalho em caixa alta pequena com `letter-spacing`, linhas de 44 px, divisórias de 1 px, números tabulares. No celular viram cartões com título, valor e metadados.
+- **Chips:** apenas para estado (Reembolsável, Recebido, Meta atingida, Reserva, Estimado, Duplicado). Cores semânticas com texto.
+- **Diálogos:** título em fonte display, formulário em grade de duas colunas no desktop e uma no mobile, rodapé com Cancelar e ação primária. Erros em texto vermelho acima do rodapé, com `role="alert"`.
+- **Vazio:** explica o próximo passo com até duas ações, sem ilustração decorativa.
+- **Toast:** canto inferior, `aria-live="polite"`, some em 4 s; erros em 7 s.
+
+## Acessibilidade
+
+WCAG 2.2 AA como referência: contraste mínimo 4,5:1 para texto e 3:1 para componentes; foco visível (`outline: 3px solid var(--blue)`); rótulos explícitos; `aria-current` na navegação; alvos de toque de 44 px em `pointer: coarse`; diálogo com título via `aria-labelledby`; mensagens de erro associadas; barras de progresso com `role="progressbar"` e texto alternativo; nenhuma informação só por cor.
+
+## Conteúdo
+
+Português do Brasil, direto e cordial. “Você” em vez de “nós”. Valores em R$ com duas casas. Meses por extenso (“agosto de 2026”), datas curtas “21 ago”. Verbos claros: “Salvar plano”, “Importar lançamentos”, “Aportar”, “Atualizar saldo”, “Usar reserva”. Sem jargão contábil desnecessário; “competência” só em textos de ajuda.

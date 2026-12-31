@@ -1,0 +1,15 @@
+# Decisões de arquitetura (ADRs)
+
+Registro curto das decisões que moldam o Planejamento Financeiro. Cada ADR é imutável depois de aceito; uma mudança posterior cria um novo ADR que substitui o anterior. O formato e os critérios estão na skill `decisao-tecnica` (`.opencode/skills/decisao-tecnica/SKILL.md`).
+
+| ADR | Título | Status |
+|---|---|---|
+| [0001](0001-stack-estatica-sem-build.md) | Stack estática sem build e sem dependências de runtime | aceito |
+| [0002](0002-dinheiro-em-centavos-e-competencia.md) | Dinheiro em centavos inteiros e competência por forma de pagamento | aceito |
+| [0003](0003-comandos-puros-e-estado-derivado.md) | Núcleo puro com comandos que retornam novo estado | aceito |
+| [0004](0004-persistencia-local-e-sincronizacao-entre-abas.md) | Persistência local em IndexedDB e aviso entre abas | aceito |
+| [0005](0005-backup-criptografado-por-senha.md) | Backup criptografado por senha (AES-GCM + PBKDF2) | aceito |
+| [0006](0006-importacao-canonica-e-deduplicacao.md) | Importação por CSV canônico com impressão digital determinística | aceito |
+| [0007](0007-reservas-posicoes-virtuais-e-rendimento-proporcional.md) | Reservas como posições virtuais com rendimento proporcional | aceito |
+| [0008](0008-reembolsaveis-fora-do-orcamento-e-baixa-integral.md) | Reembolsáveis fora do orçamento e baixa integral | aceito |
+| [0009](0009-escopo-da-versao-1-0.md) | Escopo e limites da versão 1.0 | aceito |
