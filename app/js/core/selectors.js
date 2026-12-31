@@ -1,6 +1,6 @@
 // Visões derivadas do estado. Somente leitura, sem relógio e sem efeitos.
 import { METHOD_LABELS, categoryColor } from './model.js';
-import { addMonths, monthRange } from './month.js';
+import { addMonths, dateInMonth, lastDayOfMonth, monthRange } from './month.js';
 import { sumCents } from './money.js';
 import { goalSummaries, assetSummaries, goalBalance } from './wealth.js';
 import { resolvePlan } from './plan.js';
@@ -25,6 +25,7 @@ export function collectForecast(state, month) {
       const linked = state.entries.some((e) => e.purchaseId === purchase.id && e.installmentNumber === n);
       if (linked) continue;
       const card = state.cards.find((c) => c.id === purchase.cardId);
+      const day = Math.min(Math.max(1, card?.dueDay || lastDayOfMonth(month)), lastDayOfMonth(month));
       items.push({
         kind: 'installment',
         sourceId: `${purchase.id}:${n}`,
@@ -37,6 +38,7 @@ export function collectForecast(state, month) {
         cardId: purchase.cardId,
         cardName: card ? card.name : 'Cartão removido',
         method: 'card',
+        date: dateInMonth(month, day),
       });
     }
   }
@@ -47,6 +49,7 @@ export function collectForecast(state, month) {
     const linked = state.entries.some((e) => e.recurringId === recurring.id && e.competenceMonth === month);
     if (linked) continue;
     const card = state.cards.find((c) => c.id === recurring.cardId);
+    const day = Math.min(Math.max(1, recurring.day || 1), lastDayOfMonth(month));
     items.push({
       kind: 'recurring',
       sourceId: recurring.id,
@@ -57,6 +60,7 @@ export function collectForecast(state, month) {
       cardId: recurring.cardId || null,
       cardName: card ? card.name : null,
       method: recurring.method,
+      date: dateInMonth(month, day),
     });
   }
   return items;
@@ -195,6 +199,42 @@ export function computeMonth(state, month) {
       return a.id < b.id ? 1 : -1;
     });
 
+  const projectedEntries = forecastItems
+    .map((item) => {
+      const category = categoriesById.get(item.categoryId);
+      const card = item.cardId ? cardsById.get(item.cardId) : null;
+      return {
+        id: `forecast:${item.kind}:${item.sourceId}`,
+        projected: true,
+        date: item.date,
+        competenceMonth: month,
+        description: item.description,
+        amountCents: item.amountCents,
+        method: item.method,
+        cardId: item.cardId || null,
+        cardName: card ? card.name : (item.cardName || null),
+        categoryId: item.categoryId,
+        categoryName: category ? category.name : 'Categoria removida',
+        categoryColor: category ? categoryColor(category) : '#7b8580',
+        categoryGroup: category ? category.group : '',
+        debtorName: null,
+        methodLabel: METHOD_LABELS[item.method] || item.method,
+        reservedCents: 0,
+        salaryPartCents: 0,
+        reimbursable: false,
+        purchaseId: item.purchaseId || null,
+        installmentNumber: item.installmentNumber || null,
+        installmentTotal: item.installmentTotal || null,
+        recurringId: item.recurringId || null,
+        sourceId: item.sourceId,
+        forecastKind: item.kind,
+      };
+    })
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return a.id < b.id ? 1 : -1;
+    });
+
   const cardInvoices = state.cards
     .map((card) => {
       const cardEntries = entriesMonth.filter((e) => e.method === 'card' && e.cardId === card.id);
@@ -250,6 +290,7 @@ export function computeMonth(state, month) {
     planSourceMonth: resolved.sourceMonth,
     planInherited: resolved.inherited,
     entries,
+    projectedEntries,
     cardInvoices,
     goalsById: [...goalsById.values()],
   };

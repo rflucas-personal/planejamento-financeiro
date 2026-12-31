@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeCtx } from './helpers.js';
 import { createEmptyState } from '../../app/js/core/model.js';
-import { addCard, addDebtor, addRule, addPurchase } from '../../app/js/core/planning.js';
+import { addCard, addDebtor, addRule, addPurchase, addRecurring } from '../../app/js/core/planning.js';
 import { previewImport, importCsv, parseCsv } from '../../app/js/core/import.js';
 import { collectForecast, computeMonth, receivableSummaries } from '../../app/js/core/selectors.js';
 
@@ -287,4 +287,122 @@ test('cabeçalho, cartão, mês, forma e linha vazia são validados', () => {
   }, ctx);
   assert.equal(quotedComma.ok, true);
   assert.equal(quotedComma.rows[0].description, 'Loja; Exemplo');
+});
+
+test('previsões de parcelas e recorrências aparecem como movimentos previstos do mês', () => {
+  let { s, ctx, cardId } = baseState();
+  s = addPurchase(s, {
+    description: 'Parcelado Exemplo', totalCents: 30000, installmentCount: 3,
+    firstInvoiceMonth: '2026-09', cardId, categoryId: 'cat-casa',
+  }, ctx);
+  s = addRecurring(s, {
+    description: 'Assinatura Exemplo', amountCents: 2990, categoryId: 'cat-lazer',
+    method: 'card', cardId, day: 10, startMonth: '2026-09',
+  }, ctx);
+  const m = computeMonth(s, '2026-09');
+  assert.equal(m.entries.length, 0);
+  assert.equal(m.projectedEntries.length, 2);
+  assert.equal(m.projectedEntries.every((entry) => entry.projected && entry.competenceMonth === '2026-09'), true);
+  const purchaseEntry = m.projectedEntries.find((entry) => entry.forecastKind === 'installment');
+  assert.equal(purchaseEntry.description, 'Parcelado Exemplo (1/3)');
+  assert.equal(purchaseEntry.categoryId, 'cat-casa');
+  assert.equal(purchaseEntry.amountCents, 10000);
+  assert.equal(purchaseEntry.installmentNumber, 1);
+  assert.equal(purchaseEntry.installmentTotal, 3);
+  const recurringEntry = m.projectedEntries.find((entry) => entry.forecastKind === 'recurring');
+  assert.equal(recurringEntry.description, 'Assinatura Exemplo');
+  assert.equal(recurringEntry.categoryId, 'cat-lazer');
+  assert.equal(recurringEntry.amountCents, 2990);
+  assert.equal(recurringEntry.date, '2026-09-10');
+  // Continuam sendo previsão: não entram no realizado nem no orçamento como gasto real.
+  assert.equal(m.salarySpentTotalCents, 0);
+  assert.equal(m.domesticSpentTotalCents, 0);
+});
+
+test('importação futura reconhece parcela e recorrência existentes, mantém a categoria e não duplica', () => {
+  let { s, ctx, cardId } = baseState();
+  s = addPurchase(s, {
+    description: 'Loja Parcelada', totalCents: 30000, installmentCount: 3,
+    firstInvoiceMonth: '2026-08', cardId, categoryId: 'cat-casa',
+  }, ctx);
+  s = addRecurring(s, {
+    description: 'Streaming Exemplo', amountCents: 2990, categoryId: 'cat-lazer',
+    method: 'card', cardId, day: 10, startMonth: '2026-08',
+  }, ctx);
+  const csv = [
+    'data,descricao,valor_centavos,parcela,parcelas',
+    '2026-08-10,Streaming Exemplo,-2990,,',
+    '2026-08-15,Loja Parcelada 02/03,-10000,2,3',
+  ].join('\n');
+  const preview = previewImport(s, {
+    kind: 'card', text: csv, month: '2026-09', cardId, defaultCategoryId: 'cat-outros',
+  }, ctx);
+  assert.equal(preview.ok, true, preview.errors.join('; '));
+  assert.equal(preview.summary.newCount, 2);
+  const recRow = preview.rows.find((row) => row.description === 'Streaming Exemplo');
+  assert.equal(recRow.status, 'new');
+  assert.equal(recRow.categoryId, 'cat-lazer');
+  assert.match(recRow.action, /Vincula à recorrência/);
+  const parcRow = preview.rows.find((row) => row.description === 'Loja Parcelada 02/03');
+  assert.equal(parcRow.status, 'new');
+  assert.equal(parcRow.categoryId, 'cat-casa');
+  assert.match(parcRow.action, /Vincula à compra/);
+
+  const next = preview.nextState;
+  assert.equal(next.purchases.length, 1);
+  assert.equal(next.recurring.length, 1);
+  const streamEntry = next.entries.find((entry) => entry.description === 'Streaming Exemplo');
+  assert.equal(streamEntry.recurringId, next.recurring[0].id);
+  assert.equal(streamEntry.categoryId, 'cat-lazer');
+  const parcEntry = next.entries.find((entry) => entry.description === 'Loja Parcelada 02/03');
+  assert.equal(parcEntry.purchaseId, next.purchases[0].id);
+  assert.equal(parcEntry.installmentNumber, 2);
+  assert.equal(parcEntry.categoryId, 'cat-casa');
+  assert.equal(collectForecast(next, '2026-09').length, 0);
+  const octoberInstallments = collectForecast(next, '2026-10').filter((item) => item.kind === 'installment');
+  assert.equal(octoberInstallments.length, 1);
+  assert.equal(octoberInstallments[0].installmentNumber, 3);
+
+  // Outro arquivo com a mesma movimentação em data diferente: duplicado identificado, sem criar nada.
+  const csv2 = [
+    'data,descricao,valor_centavos,parcela,parcelas',
+    '2026-08-11,Streaming Exemplo,-2990,,',
+    '2026-08-16,Loja Parcelada 02/03,-10000,2,3',
+  ].join('\n');
+  const again = previewImport(next, {
+    kind: 'card', text: csv2, month: '2026-09', cardId, defaultCategoryId: 'cat-outros',
+  }, ctx);
+  assert.equal(again.ok, true, again.errors.join('; '));
+  assert.equal(again.summary.newCount, 0);
+  assert.equal(again.summary.duplicateCount, 2);
+  assert.equal(again.rows.every((row) => row.status === 'duplicate' && /mesma movimentação/.test(row.reason)), true);
+  assert.equal(again.rows.find((row) => row.description === 'Streaming Exemplo').categoryId, 'cat-lazer');
+  assert.equal(again.rows.find((row) => row.description === 'Loja Parcelada 02/03').categoryId, 'cat-casa');
+  assert.equal(again.nextState.entries.length, next.entries.length);
+});
+
+test('importação de débito/PIX reconhece recorrência existente e mantém a categoria', () => {
+  let { s, ctx } = baseState();
+  s = addRecurring(s, {
+    description: 'Internet Exemplo', amountCents: 10000, categoryId: 'cat-casa',
+    method: 'pix', day: 10, startMonth: '2026-08',
+  }, ctx);
+  const csv = 'data,descricao,valor_centavos,forma\n2026-08-10,Internet Exemplo,-10000,pix\n';
+  const preview = previewImport(s, {
+    kind: 'cash', text: csv, defaultCategoryId: 'cat-outros',
+  }, ctx);
+  assert.equal(preview.ok, true, preview.errors.join('; '));
+  assert.equal(preview.summary.newCount, 1);
+  const row = preview.rows[0];
+  assert.equal(row.categoryId, 'cat-casa');
+  assert.match(row.action, /Vincula à recorrência/);
+  const next = preview.nextState;
+  assert.equal(next.entries[0].recurringId, next.recurring[0].id);
+  assert.equal(next.entries[0].categoryId, 'cat-casa');
+  assert.equal(collectForecast(next, '2026-08').some((item) => item.kind === 'recurring'), false);
+  const again = previewImport(next, { kind: 'cash', text: csv, defaultCategoryId: 'cat-outros' }, ctx);
+  assert.equal(again.summary.newCount, 0);
+  assert.equal(again.summary.duplicateCount, 1);
+  assert.match(again.rows[0].reason, /mesma movimentação/);
+  assert.equal(again.rows[0].categoryId, 'cat-casa');
 });

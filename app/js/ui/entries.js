@@ -1,7 +1,7 @@
 // Tela Lançamentos: todos os movimentos com filtro e valores a receber.
 import { METHOD_LABELS, PAYMENT_METHODS, categoryColor, normalizeText } from '../core/model.js';
-import { monthShortLabel, formatDateShort } from '../core/month.js';
-import { reservedAmount, receivableSummaries } from '../core/selectors.js';
+import { monthShortLabel, formatDateShort, monthRange } from '../core/month.js';
+import { computeMonth, reservedAmount, receivableSummaries } from '../core/selectors.js';
 import {
   esc, formatBRL, chip, icon, pageHead, emptyState, sectionHead, categoryTag,
 } from './components.js';
@@ -35,6 +35,27 @@ function enrichEntries(state) {
 
 function entriesTable(entries, state, inlineEditId = null) {
   const rows = entries.map((entry) => {
+    if (entry.projected) {
+      const meta = entry.forecastKind === 'installment'
+        ? `Parcela ${entry.installmentNumber}/${entry.installmentTotal} · ${entry.cardName || 'cartão'}`
+        : `Recorrente · ${entry.methodLabel}${entry.cardName ? ` · ${entry.cardName}` : ''}`;
+      return `<tr class="projected-row" data-testid="projected-entry">
+        <td data-label="Data">${esc(formatDateShort(entry.date))}</td>
+        <td data-label="Competência">${esc(monthShortLabel(entry.competenceMonth))}</td>
+        <td data-label="Descrição">
+          <div class="cell-main">
+            <strong>${esc(entry.description)}</strong>
+            <div class="cell-notes">${chip('Previsto', 'neutral')} <span>${esc(meta)}</span></div>
+          </div>
+        </td>
+        <td data-label="Categoria">${categoryTag(entry.categoryName, entry.categoryColor)}</td>
+        <td data-label="Forma">${esc(entry.methodLabel)}</td>
+        <td data-label="Valor" class="num">${esc(formatBRL(entry.amountCents))}</td>
+        <td class="cell-actions" data-label="Ações">
+          <button type="button" class="btn btn-sm" data-action="launch-forecast" data-source-id="${esc(entry.sourceId)}" data-month="${esc(entry.competenceMonth)}">Lançar</button>
+        </td>
+      </tr>`;
+    }
     if (inlineEditId === entry.id) return inlineEntryRow(entry, state, { showCompetence: true });
     const badges = [];
     if (entry.reimbursable) badges.push(chip('Reembolsável', 'terra'));
@@ -270,9 +291,11 @@ export function renderEntries(state, ui) {
     ...(ui.entriesFilter || {}),
   };
   const all = enrichEntries(state);
-  const months = [...new Set(state.entries.map((e) => e.competenceMonth))].sort().reverse();
+  const projectedAll = filter.month !== 'all' ? computeMonth(state, filter.month).projectedEntries : [];
+  const forecastMonths = monthRange(ui.month, 12).filter((month) => computeMonth(state, month).projectedEntries.length > 0);
+  const months = [...new Set([...state.entries.map((e) => e.competenceMonth), ui.month, ...forecastMonths])].sort().reverse();
   const query = normalizeText(filter.query);
-  const visible = all.filter((entry) => {
+  const matchesFilters = (entry) => {
     if (filter.month !== 'all' && entry.competenceMonth !== filter.month) return false;
     if (filter.categoryId !== 'all' && entry.categoryId !== filter.categoryId) return false;
     if (filter.cardId !== 'all') {
@@ -286,10 +309,18 @@ export function renderEntries(state, ui) {
     if (filter.direction === 'expense' && entry.amountCents <= 0) return false;
     if (filter.direction === 'credit' && entry.amountCents >= 0) return false;
     if (filter.debtorId !== 'all' && entry.debtorId !== filter.debtorId) return false;
+    if (entry.projected && filter.debtorId !== 'all') return false;
     if (!query) return true;
     const haystack = normalizeText(`${entry.description} ${entry.categoryName} ${entry.debtorName || ''} ${entry.methodLabel} ${entry.cardName || ''}`);
     return haystack.includes(query);
-  });
+  };
+  const visible = [...all, ...projectedAll]
+    .filter(matchesFilters)
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      if (Boolean(a.projected) !== Boolean(b.projected)) return a.projected ? 1 : -1;
+      return (a.createdAt || '') < (b.createdAt || '') ? 1 : -1;
+    });
 
   const monthOptions = [`<option value="all"${filter.month === 'all' ? ' selected' : ''}>Todos os meses</option>`]
     .concat(months.map((m) => `<option value="${esc(m)}"${filter.month === m ? ' selected' : ''}>${esc(monthShortLabel(m))}</option>`))
@@ -369,7 +400,7 @@ export function renderEntries(state, ui) {
   </form>`;
 
   let listHtml;
-  if (all.length === 0) {
+  if (all.length === 0 && projectedAll.length === 0) {
     listHtml = emptyState({
       title: 'Nenhum lançamento ainda',
       text: 'Lance uma despesa manualmente ou importe a fatura do cartão e os gastos em débito/PIX.',
@@ -382,8 +413,9 @@ export function renderEntries(state, ui) {
       actions: '<button type="button" class="btn btn-sm" data-action="clear-entry-filter">Limpar filtros</button>',
     });
   } else {
+    const totalCount = all.length + projectedAll.length;
     listHtml = `${entriesTable(visible, state, ui.inlineEditEntryId)}
-      <p class="table-summary">Mostrando ${visible.length} de ${all.length} lançamento(s).</p>`;
+      <p class="table-summary">Mostrando ${visible.length} de ${totalCount} lançamento(s).</p>`;
   }
 
   return `${head}

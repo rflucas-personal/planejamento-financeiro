@@ -62,7 +62,8 @@ data,descricao,valor_centavos,forma
 - As regras do usuário (`Ajustes → Regras`) são aplicadas por padrão: padrão normalizado contido na descrição, vence o mais longo.
 - Toda linha precisa de categoria. Reembolsável exige um devedor e não é permitido em estorno.
 - O usuário revisa e pode alterar categoria/reembolsável antes de confirmar.
-- Parcelas importadas são vinculadas a uma compra prevista quando há correspondência de cartão, descrição normalizada, total de parcelas e número; senão o app cria a compra e projeta as parcelas seguintes.
+- Parcelas importadas são vinculadas a uma compra existente quando há correspondência de cartão, total/número da parcela, mês previsto e descrição normalizada (ou valor igual a um único candidato). A categoria da compra é herdada por padrão; se a parcela já tiver lançamento real, a linha aparece como “Duplicado — mesma movimentação” com a categoria existente e é ignorada.
+- Linhas de cartão ou débito/PIX/dinheiro também são vinculadas a uma recorrência existente por descrição equivalente, método/cartão, mês e valor (categoria como desempate); a categoria da recorrência é herdada e a previsão daquele mês some. Se já houver lançamento real da recorrência no mês, a linha é marcada como mesma movimentação e não duplica.
 - Para débitos/PIX/dinheiro não há cartão nem mês de fatura: o mês vem da data.
 
 ## 4. Usando um agente a partir de prints ou PDFs

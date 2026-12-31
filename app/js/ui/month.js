@@ -144,6 +144,26 @@ function allocationsTable(goalRows, m) {
 
 function entriesTable(entries, state, inlineEditId = null) {
   const rows = entries.map((entry) => {
+    if (entry.projected) {
+      const meta = entry.forecastKind === 'installment'
+        ? `Parcela ${entry.installmentNumber}/${entry.installmentTotal} · ${entry.cardName || 'cartão'}`
+        : `Recorrente · ${entry.methodLabel}${entry.cardName ? ` · ${entry.cardName}` : ''}`;
+      return `<tr class="projected-row" data-testid="projected-entry">
+        <td data-label="Data">${esc(formatDateShort(entry.date))}</td>
+        <td data-label="Descrição">
+          <div class="cell-main">
+            <strong>${esc(entry.description)}</strong>
+            <div class="cell-notes">${chip('Previsto', 'neutral')} <span>${esc(meta)}</span></div>
+          </div>
+        </td>
+        <td data-label="Categoria">${categoryTag(entry.categoryName, entry.categoryColor)}</td>
+        <td data-label="Forma">${esc(entry.methodLabel)}</td>
+        <td data-label="Valor" class="num">${esc(formatBRL(entry.amountCents))}</td>
+        <td class="cell-actions" data-label="Ações">
+          <button type="button" class="btn btn-sm" data-action="launch-forecast" data-source-id="${esc(entry.sourceId)}" data-month="${esc(entry.competenceMonth)}">Lançar</button>
+        </td>
+      </tr>`;
+    }
     if (inlineEditId === entry.id) return inlineEntryRow(entry, state);
     const badges = [];
     if (entry.reimbursable) badges.push(chip('Reembolsável', 'terra'));
@@ -240,8 +260,13 @@ export function renderMonth(state, ui) {
       actions: budgetsAction,
     });
 
-  const entriesHtml = m.entries.length
-    ? entriesTable(m.entries, state, ui.inlineEditEntryId)
+  const movements = [...m.entries, ...m.projectedEntries].sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    if (Boolean(a.projected) !== Boolean(b.projected)) return a.projected ? 1 : -1;
+    return 0;
+  });
+  const entriesHtml = movements.length
+    ? entriesTable(movements, state, ui.inlineEditEntryId)
     : emptyState({
       title: 'Nenhum movimento neste mês',
       text: 'Lance uma despesa manualmente ou importe a fatura do cartão e os gastos em débito/PIX.',
@@ -355,7 +380,7 @@ export function renderMonth(state, ui) {
       ${sectionHead({
         id: 'entries-title',
         title: 'Movimentos do mês',
-        subtitle: 'Lançamentos reais com competência neste mês.',
+        subtitle: 'Lançamentos reais e previstos (parcelas e recorrências) com competência neste mês.',
         action: `<button type="button" class="btn btn-sm" data-action="open-entry">${icon('plus', 16)} Novo lançamento</button>`,
       })}
       ${entriesHtml}

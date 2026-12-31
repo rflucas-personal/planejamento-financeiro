@@ -54,6 +54,8 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 - Se existe lançamento real vinculado `{purchaseId, number}`, a previsão daquela parcela some e o real aparece. Nunca os dois.
 - Compra criada a partir de uma fatura importada (`n/total`) retrocede a primeira fatura para `mêsDaFatura − (n − 1)` e só prevê de `mêsDaFatura + 1` em diante.
 - Recorrente vale de `startMonth` a `endMonth` (inclusive), se ativo. Se existe lançamento real com `recurringId` naquele mês, a previsão daquele recorrente some.
+- `computeMonth` também expõe `projectedEntries`: as parcelas previstas e recorrências pendentes do mês como linhas de movimento **Previsto** (com data, categoria, forma, valor e vínculo), sem virarem lançamentos reais. Elas aparecem em Mês e em Lançamentos (ao filtrar um mês), têm chip “Previsto” e botão “Lançar”; não entram em realizado, orçamento consumido nem alocações, preservando a separação entre previsto e real.
+- Ao lançar ou importar um movimento vinculado à parcela/recorrência, a linha prevista correspondente desaparece e dá lugar ao real.
 
 ## Reservas, ativos e rendimento
 
@@ -114,7 +116,9 @@ Regras específicas do fluxo planejado:
 
 - Formatos e regras em [`importacao.md`](importacao.md).
 - Impressão digital determinística (`fingerprint`) inclui tipo, cartão/fatura quando cartão, data, descrição normalizada, valor e parcela. Ocorrências idênticas no mesmo arquivo recebem ordinal (`#1`, `#2`). Reimportar o mesmo arquivo não duplica.
-- Linha de parcela importada vincula-se a uma compra existente quando cartão, total de parcelas, descrição normalizada sem o marcador `n/total`, número e mês previsto coincidem. Caso contrário, cria a compra e o cronograma.
+- Linha de parcela importada vincula-se a uma compra existente quando cartão, total de parcelas, número e mês previsto coincidem; a descrição normalizada sem o marcador `n/total` deve bater, ou o valor da parcela deve coincidir com um único candidato. Nesse caso herda a categoria da compra (salvo override manual na pré-visualização). Caso contrário, cria a compra e o cronograma.
+- Linha importada (cartão ou débito/PIX/dinheiro) também é identificada como recorrência existente quando método/cartão e mês são compatíveis e há descrição equivalente (ou valor igual a uma única recorrência candidata; categoria ajuda a desempatar); herda a categoria da recorrência e recebe `recurringId`, fazendo a previsão do mês sumir.
+- Se a parcela ou a recorrência já tiver lançamento real no mês, a linha é marcada como **Duplicado — mesma movimentação**, mostra a categoria existente e é ignorada, mesmo que data ou descrição do arquivo variem. Duas linhas do mesmo arquivo apontando para a mesma parcela/recorrência também são deduplicadas.
 - Classificação por regras: padrão normalizado contido na descrição normalizada; vence o padrão mais longo; empate pela ordem de criação. Valor negativo nunca é reembolsável.
 
 ## Invariantes

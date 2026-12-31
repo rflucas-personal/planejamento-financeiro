@@ -179,6 +179,64 @@ function getOverride(overrides, line) {
   return overrides[line] || overrides[String(line)] || {};
 }
 
+function findMatchingPurchase(state, {
+  cardId, installmentTotal, installmentNumber, competenceMonth, description, amountCents,
+}) {
+  const candidates = state.purchases.filter((purchase) =>
+    purchase.cardId === cardId
+    && purchase.installmentCount === installmentTotal
+    && addMonths(purchase.firstInvoiceMonth, installmentNumber - 1) === competenceMonth);
+  if (candidates.length === 0) return null;
+  const matchKey = normalizeDescriptionForMatch(description);
+  const normalizedDesc = normalizeText(description);
+  const scored = candidates.map((purchase) => {
+    let score = 0;
+    if (purchase.matchKey && purchase.matchKey === matchKey) score += 100;
+    else if (purchase.matchKey && normalizedDesc && (normalizedDesc.includes(purchase.matchKey) || purchase.matchKey.includes(normalizedDesc))) score += 60;
+    if (purchase.installmentAmounts?.[installmentNumber - 1] === amountCents) score += 30;
+    return { purchase, score };
+  }).filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
+  if (scored.length === 0 || scored[0].score < 30) return null;
+  if (scored.length > 1 && scored[0].score === scored[1].score) return null;
+  return scored[0].purchase;
+}
+
+function findMatchingRecurring(state, {
+  kind, method, cardId, competenceMonth, description, amountCents, categoryId,
+}) {
+  const candidates = state.recurring.filter((recurring) => {
+    if (!recurring.active) return false;
+    if (competenceMonth < recurring.startMonth) return false;
+    if (recurring.endMonth && competenceMonth > recurring.endMonth) return false;
+    if (kind === 'card') return recurring.method === 'card' && recurring.cardId === cardId;
+    return recurring.method === method && recurring.method !== 'card';
+  });
+  if (candidates.length === 0) return null;
+  const normalizedDesc = normalizeText(description);
+  const exact = candidates.filter((r) => normalizeText(r.description) === normalizedDesc);
+  if (exact.length === 1) return exact[0];
+  const descMatches = candidates.filter((r) => {
+    const normalizedRec = normalizeText(r.description);
+    return normalizedRec && (normalizedDesc.includes(normalizedRec) || normalizedRec.includes(normalizedDesc));
+  });
+  if (descMatches.length > 0) {
+    const pool = exact.length > 0 ? exact : descMatches;
+    const byAmount = pool.filter((r) => r.amountCents === amountCents);
+    if (byAmount.length === 1) return byAmount[0];
+    const byCategory = byAmount.filter((r) => categoryId && r.categoryId === categoryId);
+    if (byCategory.length === 1) return byCategory[0];
+    if (pool.length === 1) return pool[0];
+    return null;
+  }
+  const byAmount = candidates.filter((r) => r.amountCents === amountCents);
+  if (byAmount.length === 1) return byAmount[0];
+  if (byAmount.length > 1 && categoryId) {
+    const byCategory = byAmount.filter((r) => r.categoryId === categoryId);
+    if (byCategory.length === 1) return byCategory[0];
+  }
+  return null;
+}
+
 /**
  * Pré-visualiza e prepara uma importação. `ok` só é true quando todas as linhas
  * são válidas (duplicadas são permitidas e ignoradas). `nextState` é o estado
@@ -230,6 +288,8 @@ export function previewImport(state, params, rawCtx) {
   const fallbackCategory = state.categories.find((c) => c.id === params.defaultCategoryId) || null;
   const occurrence = new Map();
   const rows = [];
+  const plannedPurchaseLinks = new Set();
+  const plannedRecurringLinks = new Set();
   let errorCount = 0;
 
   const addRowError = (record, message, partial = {}) => {
@@ -367,7 +427,49 @@ export function previewImport(state, params, rawCtx) {
     const duplicate = knownFingerprints.has(fingerprint);
     const override = getOverride(params.overrides, record.line);
     const rule = matchRule(state, rawDescription);
-    const categoryId = override.categoryId || rule?.categoryId || fallbackCategory?.id || state.categories[0]?.id || '';
+    let purchase = null;
+    let recurring = null;
+    let existingLinkedEntry = null;
+    let plannedLinkReason = '';
+    if (kind === 'card' && installmentNumber && installmentTotal) {
+      purchase = findMatchingPurchase(state, {
+        cardId, installmentTotal, installmentNumber, competenceMonth,
+        description: rawDescription, amountCents,
+      });
+    }
+    if (purchase) {
+      existingLinkedEntry = state.entries.find((entry) =>
+        entry.purchaseId === purchase.id && entry.installmentNumber === installmentNumber) || null;
+      const linkKey = `${purchase.id}:${installmentNumber}`;
+      if (!existingLinkedEntry && plannedPurchaseLinks.has(linkKey)) {
+        plannedLinkReason = `Outra linha deste arquivo já representa a parcela ${installmentNumber}/${installmentTotal} de "${purchase.description}".`;
+      } else if (!existingLinkedEntry) {
+        plannedPurchaseLinks.add(linkKey);
+      }
+    } else {
+      recurring = findMatchingRecurring(state, {
+        kind, method, cardId, competenceMonth, description: rawDescription, amountCents,
+        categoryId: override.categoryId || rule?.categoryId || fallbackCategory?.id || '',
+      });
+      if (recurring) {
+        existingLinkedEntry = state.entries.find((entry) =>
+          entry.recurringId === recurring.id && entry.competenceMonth === competenceMonth) || null;
+        const linkKey = `${recurring.id}:${competenceMonth}`;
+        if (!existingLinkedEntry && plannedRecurringLinks.has(linkKey)) {
+          plannedLinkReason = `Outra linha deste arquivo já representa a recorrência "${recurring.description}" neste mês.`;
+        } else if (!existingLinkedEntry) {
+          plannedRecurringLinks.add(linkKey);
+        }
+      }
+    }
+    const categoryId = override.categoryId
+      || (existingLinkedEntry ? existingLinkedEntry.categoryId : '')
+      || (purchase ? purchase.categoryId : '')
+      || (recurring ? recurring.categoryId : '')
+      || rule?.categoryId
+      || fallbackCategory?.id
+      || state.categories[0]?.id
+      || '';
     const normalized = {
       date: parsedDate,
       description: rawDescription,
@@ -381,6 +483,30 @@ export function previewImport(state, params, rawCtx) {
       reimbursable: false,
       debtorId: '',
     };
+    if (existingLinkedEntry) {
+      const reason = purchase
+        ? `Já lançado como parcela ${installmentNumber}/${installmentTotal} de "${purchase.description}" (mesma movimentação); será ignorado.`
+        : `Já lançado como recorrência "${recurring.description}" neste mês (mesma movimentação); será ignorado.`;
+      rows.push({
+        line: record.line,
+        status: 'duplicate',
+        reason,
+        ...normalized,
+        categoryId: existingLinkedEntry.categoryId,
+        action: 'Duplicado — mesma movimentação',
+      });
+      continue;
+    }
+    if (plannedLinkReason) {
+      rows.push({
+        line: record.line,
+        status: 'duplicate',
+        reason: plannedLinkReason,
+        ...normalized,
+        action: 'Duplicado — mesma movimentação',
+      });
+      continue;
+    }
     if (duplicate) {
       rows.push({
         line: record.line,
@@ -411,6 +537,9 @@ export function previewImport(state, params, rawCtx) {
         continue;
       }
     }
+    let action = '';
+    if (purchase) action = `Vincula à compra "${purchase.description}" (${installmentNumber}/${installmentTotal})`;
+    else if (recurring) action = `Vincula à recorrência "${recurring.description}" (${competenceMonth})`;
     rows.push({
       line: record.line,
       status: 'new',
@@ -419,7 +548,9 @@ export function previewImport(state, params, rawCtx) {
       categoryId,
       reimbursable,
       debtorId,
-      action: '',
+      purchaseId: purchase ? purchase.id : null,
+      recurringId: recurring ? recurring.id : null,
+      action,
     });
   }
 
@@ -465,40 +596,48 @@ export function previewImport(state, params, rawCtx) {
       if (row.status !== 'new') continue;
       let purchaseId = null;
       let installmentNumber = null;
+      const recurringId = row.recurringId || null;
       if (kind === 'card' && row.installmentNumber) {
-        const matchKey = normalizeDescriptionForMatch(row.description);
-        const existing = next.purchases.find((p) =>
-          p.cardId === cardId &&
-          p.installmentCount === row.installmentTotal &&
-          p.matchKey === matchKey &&
-          addMonths(p.firstInvoiceMonth, row.installmentNumber - 1) === row.competenceMonth &&
-          !next.entries.some((e) => e.purchaseId === p.id && e.installmentNumber === row.installmentNumber),
-        );
-        if (existing) {
-          purchaseId = existing.id;
+        const matched = row.purchaseId
+          ? next.purchases.find((p) => p.id === row.purchaseId)
+          : null;
+        if (matched) {
+          purchaseId = matched.id;
           installmentNumber = row.installmentNumber;
-          row.action = `Vincula à compra "${existing.description}" (${row.installmentNumber}/${row.installmentTotal})`;
+          row.action = `Vincula à compra "${matched.description}" (${row.installmentNumber}/${row.installmentTotal})`;
         } else {
-          const baseDescription = stripInstallmentMarker(row.description) || row.description;
-          const firstInvoiceMonth = addMonths(row.competenceMonth, -(row.installmentNumber - 1));
-          const afterPurchase = addPurchase(next, {
-            description: baseDescription,
-            installmentCount: row.installmentTotal,
-            installmentAmounts: new Array(row.installmentTotal).fill(row.amountCents),
-            firstInvoiceMonth,
-            forecastFromMonth: addMonths(row.competenceMonth, 1),
-            cardId,
-            categoryId: row.categoryId,
-          }, ctx);
-          next.purchases = afterPurchase.purchases;
-          next.events = afterPurchase.events;
-          next.meta = afterPurchase.meta;
-          // addPurchase opera sobre um clone; recarregar o restante do estado não é necessário
-          // porque só purchases e meta mudam. Mantemos a referência de `next`.
-          const created = next.purchases[next.purchases.length - 1];
-          purchaseId = created.id;
-          installmentNumber = row.installmentNumber;
-          row.action = `Cria compra parcelada "${created.description}" (${row.installmentNumber}/${row.installmentTotal})`;
+          const matchKey = normalizeDescriptionForMatch(row.description);
+          const existing = next.purchases.find((p) =>
+            p.cardId === cardId &&
+            p.installmentCount === row.installmentTotal &&
+            p.matchKey === matchKey &&
+            addMonths(p.firstInvoiceMonth, row.installmentNumber - 1) === row.competenceMonth &&
+            !next.entries.some((e) => e.purchaseId === p.id && e.installmentNumber === row.installmentNumber),
+          );
+          if (existing) {
+            purchaseId = existing.id;
+            installmentNumber = row.installmentNumber;
+            row.action = `Vincula à compra "${existing.description}" (${row.installmentNumber}/${row.installmentTotal})`;
+          } else {
+            const baseDescription = stripInstallmentMarker(row.description) || row.description;
+            const firstInvoiceMonth = addMonths(row.competenceMonth, -(row.installmentNumber - 1));
+            const afterPurchase = addPurchase(next, {
+              description: baseDescription,
+              installmentCount: row.installmentTotal,
+              installmentAmounts: new Array(row.installmentTotal).fill(row.amountCents),
+              firstInvoiceMonth,
+              forecastFromMonth: addMonths(row.competenceMonth, 1),
+              cardId,
+              categoryId: row.categoryId,
+            }, ctx);
+            next.purchases = afterPurchase.purchases;
+            next.events = afterPurchase.events;
+            next.meta = afterPurchase.meta;
+            const created = next.purchases[next.purchases.length - 1];
+            purchaseId = created.id;
+            installmentNumber = row.installmentNumber;
+            row.action = `Cria compra parcelada "${created.description}" (${row.installmentNumber}/${row.installmentTotal})`;
+          }
         }
       }
       const afterEntry = addEntry(next, {
@@ -513,6 +652,7 @@ export function previewImport(state, params, rawCtx) {
         debtorId: row.debtorId || null,
         purchaseId,
         installmentNumber,
+        recurringId,
         source: 'import',
         batchId,
       }, ctx);

@@ -29,7 +29,8 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 - Reservas ligadas a orçamentos: Capital de Giro cobre excessos do dia a dia, Viagem desconta gastos do aporte, Emergência recebe a sobra até o teto e transborda para Futura Casa; aportes e resgates são transferências editáveis e confirmáveis.
 - Categorias com cor própria e marcador visual nas tabelas; regras de classificação reutilizáveis na importação.
 - Lançamentos manuais de despesas e estornos, com forma de pagamento, vínculo opcional a parcela/recorrente, reembolsável e uso de reserva; edição inline nas tabelas de Mês e Movimentos, edição completa em diálogo e exclusão de lançamentos já inseridos.
-- Movimentos: busca e filtros combináveis por competência, categoria, cartão, forma de pagamento, reembolsável, tipo (despesa/crédito) e devedor.
+- Movimentos: busca e filtros combináveis por competência, categoria, cartão, forma de pagamento, reembolsável, tipo (despesa/crédito) e devedor; parcelas e recorrências aparecem como movimentos previstos do mês, com botão Lançar.
+- Importação futura reconhece parcelas e recorrências existentes, mantém a categoria e marca a mesma movimentação como duplicada em vez de criar outra.
 - Compromissos: compras parceladas em lista (agrupável por categoria) e despesas recorrentes; projeção dos próximos meses.
 - Importação de fatura de cartão e de débito/PIX/dinheiro, com regras de classificação, deduplicação e criação/vínculo de parcelamentos.
 - Reembolsáveis: devedores, recebíveis, baixa integral e resumo de valores em aberto.

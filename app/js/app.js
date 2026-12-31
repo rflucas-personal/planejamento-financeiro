@@ -408,8 +408,8 @@ function dateInMonth(month, day) {
   return `${month}-${String(d).padStart(2, '0')}`;
 }
 
-function openLaunchForecast(sourceId) {
-  const items = computeMonth(app.state, app.ui.month).forecastItems;
+function openLaunchForecast(sourceId, month = app.ui.month) {
+  const items = computeMonth(app.state, month).forecastItems;
   const item = items.find((i) => i.sourceId === sourceId);
   if (!item) {
     toast('Previsão não encontrada. Atualize a tela.', 'error');
@@ -431,6 +431,7 @@ function openLaunchForecast(sourceId) {
       purchaseId: purchase.id,
       description: `${purchase.description} (${item.installmentNumber}/${item.installmentTotal})`,
       amountCents: item.amountCents,
+      date: item.date,
     });
     return;
   }
@@ -445,12 +446,12 @@ function openLaunchForecast(sourceId) {
       submitLabel: 'Adicionar lançamento',
       method: recurring.method,
       cardId: recurring.cardId || '',
-      invoiceMonth: app.ui.month,
+      invoiceMonth: month,
       categoryId: recurring.categoryId,
       recurringId: recurring.id,
       description: recurring.description,
       amountCents: recurring.amountCents,
-      date: dateInMonth(app.ui.month, recurring.day),
+      date: item.date || dateInMonth(month, recurring.day),
     });
   }
 }
@@ -673,7 +674,7 @@ async function handleAction(action, el) {
       openRecurringDialog(app, id);
       break;
     case 'launch-forecast':
-      openLaunchForecast(el.dataset.sourceId || '');
+      openLaunchForecast(el.dataset.sourceId || '', el.dataset.month || app.ui.month);
       break;
     case 'launch-purchase':
       openLaunchPurchase(id);
