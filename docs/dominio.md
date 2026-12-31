@@ -119,6 +119,7 @@ Regras específicas do fluxo planejado:
 - Linha de parcela importada vincula-se a uma compra existente quando cartão, total de parcelas, número e mês previsto coincidem; a descrição normalizada sem o marcador `n/total` deve bater, ou o valor da parcela deve coincidir com um único candidato. Nesse caso herda a categoria da compra (salvo override manual na pré-visualização). Caso contrário, cria a compra e o cronograma.
 - Linha importada (cartão ou débito/PIX/dinheiro) também é identificada como recorrência existente quando método/cartão e mês são compatíveis e há descrição equivalente (ou valor igual a uma única recorrência candidata; categoria ajuda a desempatar); herda a categoria da recorrência e recebe `recurringId`, fazendo a previsão do mês sumir.
 - Se a parcela ou a recorrência já tiver lançamento real no mês, a linha é marcada como **Duplicado — mesma movimentação**, mostra a categoria existente e é ignorada, mesmo que data ou descrição do arquivo variem. Duas linhas do mesmo arquivo apontando para a mesma parcela/recorrência também são deduplicadas.
+- Entre lotes/importações diferentes no mesmo mês, um lançamento comum com mesma data, valor, forma/cartão, parcelamento e descrição equivalente (igual ou contida) também é marcado como **mesma movimentação**, herda a categoria existente e não cria outro lançamento.
 - Classificação por regras: padrão normalizado contido na descrição normalizada; vence o padrão mais longo; empate pela ordem de criação. Valor negativo nunca é reembolsável.
 
 ## Invariantes

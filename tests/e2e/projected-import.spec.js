@@ -42,6 +42,7 @@ test('parcelas e recorrências aparecem como previstos; importação futura vinc
   await expect(septEntries).toContainText('Previsto');
   await expect(septEntries).toContainText('Casa');
   await expect(septEntries).toContainText('Lazer');
+  await expect(page.locator('[data-testid="summary-budgets-forecast"]')).toContainText('R$ 129,90');
 
   // Também aparecem como movimentos previstos na tela Lançamentos ao filtrar setembro.
   await gotoRoute(page, 'lancamentos');

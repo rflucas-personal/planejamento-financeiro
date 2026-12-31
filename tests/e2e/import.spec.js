@@ -155,3 +155,29 @@ test('importa débitos, PIX e dinheiro com categoria padrão, estorno e valida e
   await page.getByRole('button', { name: 'Pré-visualizar' }).click();
   await expect(page.locator('[data-testid="import-nothing-new"]')).toBeVisible();
 });
+
+test('duas importações no mesmo mês não repetem a mesma movimentação', async ({ page }) => {
+  await openApp(page);
+  await createCard(page, 'Cartão Teste');
+  const csv1 = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-05,Mercado Exemplo,-5000,,\n';
+  await gotoRoute(page, 'importar');
+  await page.locator('#import-card').selectOption({ label: 'Cartão Teste' });
+  await page.locator('#import-month').fill('2026-08');
+  await page.locator('#import-text').fill(csv1);
+  await page.getByRole('button', { name: 'Pré-visualizar' }).click();
+  await expect(page.locator('[data-testid="import-summary"]')).toContainText('1');
+  await page.locator('[data-testid="import-confirm"]').click();
+  await expect(page.locator('[data-testid="import-preview"]')).toHaveCount(0);
+  await waitSaved(page);
+
+  const csv2 = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-05,Mercado Exemplo Ltda,-5000,,\n';
+  await gotoRoute(page, 'importar');
+  await page.locator('#import-card').selectOption({ label: 'Cartão Teste' });
+  await page.locator('#import-month').fill('2026-08');
+  await page.locator('#import-text').fill(csv2);
+  await page.getByRole('button', { name: 'Pré-visualizar' }).click();
+  const preview = page.locator('[data-testid="import-preview"]');
+  await expect(page.locator('[data-testid="import-nothing-new"]')).toBeVisible();
+  await expect(preview).toContainText('mesma movimentação');
+  await expect(preview).toContainText('Duplicado');
+});

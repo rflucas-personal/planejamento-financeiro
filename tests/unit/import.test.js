@@ -406,3 +406,39 @@ test('importação de débito/PIX reconhece recorrência existente e mantém a c
   assert.match(again.rows[0].reason, /mesma movimentação/);
   assert.equal(again.rows[0].categoryId, 'cat-casa');
 });
+
+test('mais de uma importação no mesmo mês não repete movimentações idênticas', () => {
+  let { s, ctx, cardId } = baseState();
+  const csv1 = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-05,Mercado Exemplo,-5000,,\n';
+  const first = previewImport(s, { kind: 'card', text: csv1, month: '2026-08', cardId }, ctx);
+  assert.equal(first.ok, true, first.errors.join('; '));
+  let state = first.nextState;
+  assert.equal(state.entries.length, 1);
+
+  // Outro arquivo no mesmo mês, mesma data/valor/forma com descrição equivalente.
+  const csv2 = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-05,Mercado Exemplo Ltda,-5000,,\n';
+  const second = previewImport(state, { kind: 'card', text: csv2, month: '2026-08', cardId }, ctx);
+  assert.equal(second.ok, true, second.errors.join('; '));
+  assert.equal(second.summary.newCount, 0);
+  assert.equal(second.summary.duplicateCount, 1);
+  assert.equal(second.rows[0].status, 'duplicate');
+  assert.match(second.rows[0].reason, /mesma movimentação/i);
+  assert.equal(second.rows[0].categoryId, state.entries[0].categoryId);
+  assert.equal(second.nextState.entries.length, 1);
+
+  // Mesma movimentação em outro dia do mês continua sendo lançamento distinto.
+  const csv3 = 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-06,Mercado Exemplo,-5000,,\n';
+  const third = previewImport(state, { kind: 'card', text: csv3, month: '2026-08', cardId }, ctx);
+  assert.equal(third.summary.newCount, 1);
+
+  // Débito/PIX: duas importações no mesmo mês também reconhecem a mesma movimentação.
+  const cash1 = 'data,descricao,valor_centavos,forma\n2026-08-05,Padaria Exemplo,-2000,pix\n';
+  const c1 = previewImport(s, { kind: 'cash', text: cash1, defaultCategoryId: 'cat-outros' }, ctx);
+  assert.equal(c1.ok, true, c1.errors.join('; '));
+  const c2 = previewImport(c1.nextState, { kind: 'cash', text: cash1, defaultCategoryId: 'cat-outros' }, ctx);
+  assert.equal(c2.summary.newCount, 0);
+  assert.equal(c2.summary.duplicateCount, 1);
+  assert.equal(c2.rows[0].status, 'duplicate');
+  assert.match(c2.rows[0].reason, /mesma movimentação/i);
+  assert.equal(c2.rows[0].categoryId, c1.nextState.entries[0].categoryId);
+});

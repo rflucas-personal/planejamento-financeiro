@@ -430,6 +430,7 @@ export function previewImport(state, params, rawCtx) {
     let purchase = null;
     let recurring = null;
     let existingLinkedEntry = null;
+    let sameMonthEntry = null;
     let plannedLinkReason = '';
     if (kind === 'card' && installmentNumber && installmentTotal) {
       purchase = findMatchingPurchase(state, {
@@ -462,8 +463,27 @@ export function previewImport(state, params, rawCtx) {
         }
       }
     }
+    if (!purchase && !recurring) {
+      const normalizedDescription = normalizeText(rawDescription);
+      sameMonthEntry = state.entries.find((entry) => {
+        if (entry.competenceMonth !== competenceMonth) return false;
+        if (entry.amountCents !== amountCents) return false;
+        if (entry.date !== parsedDate) return false;
+        if ((entry.installmentNumber || null) !== (installmentNumber || null)) return false;
+        if ((entry.installmentTotal || null) !== (installmentTotal || null)) return false;
+        if (kind === 'card') {
+          if (entry.method !== 'card' || entry.cardId !== cardId) return false;
+        } else if (entry.method !== method) return false;
+        const existingDescription = normalizeText(entry.description);
+        if (!existingDescription || !normalizedDescription) return false;
+        return existingDescription === normalizedDescription
+          || (existingDescription.length >= 4 && normalizedDescription.includes(existingDescription))
+          || (normalizedDescription.length >= 4 && existingDescription.includes(normalizedDescription));
+      }) || null;
+    }
     const categoryId = override.categoryId
       || (existingLinkedEntry ? existingLinkedEntry.categoryId : '')
+      || (sameMonthEntry ? sameMonthEntry.categoryId : '')
       || (purchase ? purchase.categoryId : '')
       || (recurring ? recurring.categoryId : '')
       || rule?.categoryId
@@ -483,16 +503,19 @@ export function previewImport(state, params, rawCtx) {
       reimbursable: false,
       debtorId: '',
     };
-    if (existingLinkedEntry) {
-      const reason = purchase
-        ? `Já lançado como parcela ${installmentNumber}/${installmentTotal} de "${purchase.description}" (mesma movimentação); será ignorado.`
-        : `Já lançado como recorrência "${recurring.description}" neste mês (mesma movimentação); será ignorado.`;
+    if (existingLinkedEntry || sameMonthEntry) {
+      const reason = existingLinkedEntry
+        ? (purchase
+          ? `Já lançado como parcela ${installmentNumber}/${installmentTotal} de "${purchase.description}" (mesma movimentação); será ignorado.`
+          : `Já lançado como recorrência "${recurring.description}" neste mês (mesma movimentação); será ignorado.`)
+        : 'Já lançado neste mês como a mesma movimentação (mesma data, descrição, valor e forma/cartão); será ignorado.';
+      const existingCategoryId = existingLinkedEntry ? existingLinkedEntry.categoryId : sameMonthEntry.categoryId;
       rows.push({
         line: record.line,
         status: 'duplicate',
         reason,
         ...normalized,
-        categoryId: existingLinkedEntry.categoryId,
+        categoryId: existingCategoryId,
         action: 'Duplicado — mesma movimentação',
       });
       continue;

@@ -333,6 +333,7 @@ export function renderMonth(state, ui) {
           <p class="summary-value">${esc(formatBRL(m.budgetsTotalCents))}</p>
           <p class="summary-note">Teto total das categorias</p>
           <p class="summary-realized-inline" data-testid="summary-budgets-realized">Realizado: <strong>${esc(formatBRL(m.domesticSpentTotalCents))}</strong></p>
+          <p class="summary-realized-inline" data-testid="summary-budgets-forecast">Previsto: <strong>${esc(formatBRL(m.forecastTotalCents))}</strong></p>
           <button type="button" class="link-btn" data-action="open-budgets">Definir orçamentos</button>
         </div>
         <div class="summary-cell">
