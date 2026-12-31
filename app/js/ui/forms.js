@@ -19,6 +19,7 @@ import {
   localDateFromInstant, localMonthFromInstant,
 } from '../core/month.js';
 import { formatBRL, parseAmountToCents, formatAmountInput } from '../core/money.js';
+import { planFor, resolvePlan } from '../core/plan.js';
 import { receivableSummaries, goalSummaries } from '../core/selectors.js';
 import {
   esc, icon, fieldText, fieldSelect, fieldTextarea, fieldCheckbox, options,
@@ -66,6 +67,17 @@ export function confirmAction(app, { title, message, confirmLabel = 'Confirmar',
 
 // ------------------------------------------------------------------ plano do mês
 
+function planDialogNote(state, month) {
+  const resolved = resolvePlan(state, month);
+  if (!resolved.sourceMonth) {
+    return `Sem plano definido até ${monthWithCapital(month)}. A primeira edição cria um plano próprio para este mês e os meses seguintes herdam.`;
+  }
+  if (resolved.inherited) {
+    return `Valores herdados de ${monthWithCapital(resolved.sourceMonth)}. Ao editar, este mês passa a ter plano próprio e os meses seguintes herdam este novo plano.`;
+  }
+  return `Plano próprio de ${monthWithCapital(month)}. Os meses seguintes herdam estes valores até você editar outro mês.`;
+}
+
 export function openIncomeDialog(app) {
   const ui = app.ui;
   app.openDialog({
@@ -73,7 +85,7 @@ export function openIncomeDialog(app) {
     cancelLabel: 'Fechar',
     submitLabel: 'Adicionar receita',
     body: () => {
-      const plan = app.state.plans[ui.month] || { incomes: [] };
+      const plan = planFor(app.state, ui.month);
       const list = plan.incomes.length
         ? plan.incomes.map((income) => `<li class="manage-row">
             <span>${esc(income.label)}</span>
@@ -83,7 +95,8 @@ export function openIncomeDialog(app) {
             </div>
           </li>`).join('')
         : '<li class="muted">Nenhuma receita planejada neste mês.</li>';
-      return `<ul class="manage-list" data-testid="income-list">${list}</ul>
+      return `<p class="field-hint" data-testid="plan-dialog-origin">${esc(planDialogNote(app.state, ui.month))}</p>
+        <ul class="manage-list" data-testid="income-list">${list}</ul>
         <div class="inline-form-grid">
           ${fieldText('income-label', 'Nova receita', { placeholder: 'Ex.: Salário', autofocus: true, required: true })}
           ${fieldText('income-amount', 'Valor', { placeholder: '0,00', attrs: 'inputmode="decimal"', required: true })}
@@ -111,10 +124,10 @@ export function openBudgetsDialog(app) {
   const ui = app.ui;
   app.openDialog({
     title: `Orçamentos de ${monthWithCapital(ui.month)}`,
-    description: 'Deixe vazio para não definir orçamento. O teto é total da categoria e já inclui recorrências e parcelas previstas; não some por cima.',
+    description: `${planDialogNote(app.state, ui.month)} Deixe vazio para não definir orçamento. O teto é total da categoria e já inclui recorrências e parcelas previstas; não some por cima.`,
     submitLabel: 'Salvar orçamentos',
     body: () => {
-      const budgets = app.state.plans[ui.month]?.budgets || {};
+      const budgets = planFor(app.state, ui.month).budgets || {};
       const rows = app.state.categories.map((category) => `<div class="budget-field">
           <label for="budget-${esc(category.id)}">
             <span>${esc(category.name)}</span>
@@ -136,7 +149,7 @@ export function openBudgetsDialog(app) {
           if (parsed < 0) throw new Error(`O orçamento de ${category.name} não pode ser negativo.`);
           amountCents = parsed;
         }
-        const current = app.state.plans[app.ui.month]?.budgets?.[category.id] || 0;
+        const current = planFor(app.state, app.ui.month).budgets?.[category.id] || 0;
         if (amountCents !== current) {
           next = setBudget(next, { month: app.ui.month, categoryId: category.id, amountCents }, app.ctx);
           changed = true;
@@ -162,10 +175,10 @@ export function openContributionsPlanDialog(app) {
   }
   app.openDialog({
     title: `Aportes planejados de ${monthWithCapital(ui.month)}`,
-    description: 'O aporte planejado só consome a sobra até o que falta para cada meta. Deixe vazio para não planejar.',
+    description: `${planDialogNote(app.state, ui.month)} O aporte planejado só consome a sobra até o que falta para cada meta. Deixe vazio para não planejar.`,
     submitLabel: 'Salvar aportes',
     body: () => {
-      const plan = app.state.plans[ui.month]?.contributions || {};
+      const plan = planFor(app.state, ui.month).contributions || {};
       const rows = app.state.goals.map((goal) => {
         const summary = goalSummaries(app.state, ui.month).find((g) => g.id === goal.id);
         const reached = Boolean(summary && summary.reached);
@@ -194,7 +207,7 @@ export function openContributionsPlanDialog(app) {
           if (parsed < 0) throw new Error(`O aporte planejado para ${goal.name} não pode ser negativo.`);
           amountCents = parsed;
         }
-        const current = app.state.plans[app.ui.month]?.contributions?.[goal.id] || 0;
+        const current = planFor(app.state, app.ui.month).contributions?.[goal.id] || 0;
         if (amountCents !== current) {
           next = setContribution(next, { month: app.ui.month, goalId: goal.id, amountCents }, app.ctx);
           changed = true;

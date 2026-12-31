@@ -130,6 +130,20 @@ function invoiceCards(invoices) {
   </article>`).join('')}</div>`;
 }
 
+function planOriginHtml(m) {
+  let text;
+  let inherited = 'false';
+  if (!m.planSourceMonth) {
+    text = 'Sem plano definido até este mês. Ao definir receitas, orçamentos ou aportes, este mês vira a base e os meses seguintes herdam o plano.';
+  } else if (m.planInherited) {
+    inherited = 'true';
+    text = `Plano herdado de ${monthWithCapital(m.planSourceMonth)}. Ao editar este mês, ele passa a ter plano próprio e os meses seguintes herdam este novo plano.`;
+  } else {
+    text = `Plano próprio de ${monthWithCapital(m.month)}. Os meses seguintes herdam estes valores até você editar outro mês.`;
+  }
+  return `<p class="plan-origin" data-testid="plan-origin" data-inherited="${inherited}">${esc(text)}</p>`;
+}
+
 export function renderMonth(state, ui) {
   const m = computeMonth(state, ui.month);
   const monthText = monthWithCapital(ui.month);
@@ -203,6 +217,7 @@ export function renderMonth(state, ui) {
 
   const body = `
     ${head}
+    ${planOriginHtml(m)}
     <section class="summary-band card" aria-label="Resumo do mês">
       <div class="summary-grid">
         <div class="summary-cell">

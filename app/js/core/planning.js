@@ -9,6 +9,7 @@ import {
 import { assertDate, assertMonth, isValidMonth, monthOfDate, addMonths, monthLabel } from './month.js';
 import { assertInt, allocateProportional, formatBRL } from './money.js';
 import { drawFromGoal } from './wealth.js';
+import { hasExplicitPlan, materializePlan, resolvePlan } from './plan.js';
 
 function checkCtx(ctx) {
   if (!ctx || typeof ctx.newId !== 'function' || typeof ctx.now !== 'function') {
@@ -49,15 +50,6 @@ function touch(next, ctx) {
   next.meta.revision += 1;
   next.meta.updatedAt = ctx.now;
   return next;
-}
-
-function getOrCreatePlan(next, month) {
-  if (!next.plans[month]) next.plans[month] = { incomes: [], budgets: {}, contributions: {} };
-  const plan = next.plans[month];
-  if (!Array.isArray(plan.incomes)) plan.incomes = [];
-  if (!plan.budgets || typeof plan.budgets !== 'object') plan.budgets = {};
-  if (!plan.contributions || typeof plan.contributions !== 'object') plan.contributions = {};
-  return plan;
 }
 
 // ---------------------------------------------------------------- categorias
@@ -223,7 +215,7 @@ export function addIncome(state, params, rawCtx) {
   assertInt(amountCents, 'Valor da receita');
   if (amountCents <= 0) throw new Error('A receita planejada deve ser maior que zero.');
   const next = clone(state);
-  const plan = getOrCreatePlan(next, month);
+  const plan = materializePlan(next, month);
   plan.incomes.push({ id: ctx.newId('inc'), label, amountCents });
   return touch(next, ctx);
 }
@@ -231,12 +223,13 @@ export function addIncome(state, params, rawCtx) {
 export function removeIncome(state, params, rawCtx) {
   const ctx = checkCtx(rawCtx);
   const month = assertMonth(params?.month, 'Mês');
-  const plan = state.plans[month];
-  if (!plan || !Array.isArray(plan.incomes) || !plan.incomes.some((i) => i.id === params?.id)) {
+  const resolved = resolvePlan(state, month);
+  if (!resolved.plan.incomes.some((i) => i.id === params?.id)) {
     throw new Error('Receita planejada não encontrada.');
   }
   const next = clone(state);
-  next.plans[month].incomes = next.plans[month].incomes.filter((i) => i.id !== params.id);
+  const plan = materializePlan(next, month);
+  plan.incomes = plan.incomes.filter((i) => i.id !== params.id);
   return touch(next, ctx);
 }
 
@@ -250,9 +243,13 @@ export function setBudget(state, params, rawCtx) {
   if (amountCents < 0) throw new Error('O orçamento não pode ser negativo.');
   const next = clone(state);
   if (amountCents === 0) {
-    if (next.plans[month]?.budgets) delete next.plans[month].budgets[category.id];
+    const inheritedValue = resolvePlan(state, month).plan.budgets?.[category.id] || 0;
+    if (hasExplicitPlan(next, month) || inheritedValue > 0) {
+      const plan = materializePlan(next, month);
+      delete plan.budgets[category.id];
+    }
   } else {
-    const plan = getOrCreatePlan(next, month);
+    const plan = materializePlan(next, month);
     plan.budgets[category.id] = amountCents;
   }
   return touch(next, ctx);
@@ -268,9 +265,13 @@ export function setContribution(state, params, rawCtx) {
   if (amountCents < 0) throw new Error('O aporte planejado não pode ser negativo.');
   const next = clone(state);
   if (amountCents === 0) {
-    if (next.plans[month]?.contributions) delete next.plans[month].contributions[goal.id];
+    const inheritedValue = resolvePlan(state, month).plan.contributions?.[goal.id] || 0;
+    if (hasExplicitPlan(next, month) || inheritedValue > 0) {
+      const plan = materializePlan(next, month);
+      delete plan.contributions[goal.id];
+    }
   } else {
-    const plan = getOrCreatePlan(next, month);
+    const plan = materializePlan(next, month);
     plan.contributions[goal.id] = amountCents;
   }
   return touch(next, ctx);

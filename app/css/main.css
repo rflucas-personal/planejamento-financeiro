@@ -530,6 +530,21 @@ code {
 
 /* ------------------------------------------------------------------ resumo do mês */
 
+.plan-origin {
+  margin-top: 14px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--green);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 0.86rem;
+}
+
+.plan-origin[data-inherited="true"] {
+  border-left-color: var(--blue);
+}
+
 .summary-band {
   padding: 0;
   overflow: hidden;

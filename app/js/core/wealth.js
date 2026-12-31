@@ -2,6 +2,7 @@
 import { clone, ASSET_TYPES } from './model.js';
 import { assertDate, monthOfDate } from './month.js';
 import { assertInt, allocateProportional, formatBRL } from './money.js';
+import { planFor } from './plan.js';
 
 function checkCtx(ctx) {
   if (!ctx || typeof ctx.newId !== 'function' || typeof ctx.now !== 'function') {
@@ -433,7 +434,7 @@ export function goalSummaries(state, month = null) {
     const missingCents = targetCents > 0 ? Math.max(targetCents - balanceCents, 0) : null;
     const progress = targetCents > 0 ? Math.min(balanceCents / targetCents, 1) : null;
     const reached = targetCents > 0 && balanceCents >= targetCents;
-    const plannedRaw = month && state.plans[month]?.contributions?.[goal.id] ? state.plans[month].contributions[goal.id] : 0;
+    const plannedRaw = month ? (planFor(state, month).contributions?.[goal.id] || 0) : 0;
     const plannedEffectiveCents = targetCents > 0 ? Math.min(plannedRaw, missingCents ?? 0) : plannedRaw;
     return {
       ...goal,

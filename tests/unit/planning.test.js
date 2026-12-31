@@ -7,7 +7,7 @@ import {
   addRule, addCategory, removeCategory, removeCard, addRecurring, setRecurringActive,
   removeRecurring, addPurchase, addEntry, removeEntry, settleReceivable, removePurchase, matchRule,
 } from '../../app/js/core/planning.js';
-import { addGoal, addAsset, contribute, goalBalance } from '../../app/js/core/wealth.js';
+import { addGoal, addAsset, contribute, goalBalance, goalSummaries } from '../../app/js/core/wealth.js';
 import { computeMonth, collectForecast } from '../../app/js/core/selectors.js';
 
 function withCardAndDebtor() {
@@ -61,6 +61,102 @@ test('plano do mês: receitas, orçamentos, aportes limitados à meta e sobra', 
   assert.equal(s.plans['2026-08'].budgets['cat-mercado'], undefined);
   assert.throws(() => addIncome(s, { month: '2026-08', label: 'X', amountCents: 0 }, ctx), /maior que zero/);
   assert.throws(() => setBudget(s, { month: '2026-08', categoryId: 'nao-existe', amountCents: 10 }, ctx), /Categoria/);
+});
+
+test('plano do mês é herdado pelos seguintes até um mês ser editado', () => {
+  const ctx = makeCtx();
+  let s = createEmptyState(ctx.now());
+  s = addIncome(s, { month: '2027-01', label: 'Salário', amountCents: 500000 }, ctx);
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-moradia', amountCents: 150000 }, ctx);
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-mercado', amountCents: 80000 }, ctx);
+  s = addGoal(s, { name: 'Reserva', targetCents: 0 }, ctx);
+  const goalId = s.goals[0].id;
+  s = setContribution(s, { month: '2027-01', goalId, amountCents: 30000 }, ctx);
+
+  // Fevereiro não tem plano próprio: herda integralmente janeiro.
+  let feb = computeMonth(s, '2027-02');
+  assert.equal(feb.incomeTotalCents, 500000);
+  assert.equal(feb.budgetsTotalCents, 230000);
+  assert.equal(feb.effectiveContributionsCents, 30000);
+  assert.equal(feb.plannedLeftoverCents, 240000);
+  assert.equal(feb.planSourceMonth, '2027-01');
+  assert.equal(feb.planInherited, true);
+
+  // Editar um orçamento em março materializa o plano herdado e o torna a nova base.
+  s = setBudget(s, { month: '2027-03', categoryId: 'cat-mercado', amountCents: 120000 }, ctx);
+  assert.ok(s.plans['2027-03']);
+  assert.equal(s.plans['2027-03'].budgets['cat-moradia'], 150000);
+  assert.equal(s.plans['2027-03'].budgets['cat-mercado'], 120000);
+  assert.equal(s.plans['2027-03'].incomes.length, 1);
+  assert.equal(s.plans['2027-03'].contributions[goalId], 30000);
+  const mar = computeMonth(s, '2027-03');
+  assert.equal(mar.planSourceMonth, '2027-03');
+  assert.equal(mar.planInherited, false);
+  assert.equal(mar.budgetsTotalCents, 270000);
+  assert.equal(mar.effectiveContributionsCents, 30000);
+
+  // Abril herda março.
+  let apr = computeMonth(s, '2027-04');
+  assert.equal(apr.planSourceMonth, '2027-03');
+  assert.equal(apr.planInherited, true);
+  assert.equal(apr.incomeTotalCents, 500000);
+  assert.equal(apr.budgetsTotalCents, 270000);
+  assert.equal(apr.effectiveContributionsCents, 30000);
+
+  // Editar janeiro depois muda fevereiro, mas não março/abril, que já têm plano próprio.
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-moradia', amountCents: 200000 }, ctx);
+  feb = computeMonth(s, '2027-02');
+  assert.equal(feb.budgetsTotalCents, 280000);
+  assert.equal(computeMonth(s, '2027-03').budgetsTotalCents, 270000);
+  apr = computeMonth(s, '2027-04');
+  assert.equal(apr.budgetsTotalCents, 270000);
+});
+
+test('editar ou remover itens herdados cria plano próprio sem tocar no mês de origem', () => {
+  const ctx = makeCtx();
+  let s = createEmptyState(ctx.now());
+  s = addIncome(s, { month: '2027-01', label: 'Salário', amountCents: 500000 }, ctx);
+  s = addIncome(s, { month: '2027-01', label: 'Extra', amountCents: 50000 }, ctx);
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-mercado', amountCents: 80000 }, ctx);
+  s = addGoal(s, { name: 'Viagem', targetCents: 0 }, ctx);
+  const goalId = s.goals[0].id;
+  s = setContribution(s, { month: '2027-01', goalId, amountCents: 20000 }, ctx);
+  const extraId = s.plans['2027-01'].incomes.find((i) => i.label === 'Extra').id;
+
+  // Remover receita herdada em fevereiro cria o plano de fevereiro, sem mexer em janeiro.
+  s = removeIncome(s, { month: '2027-02', id: extraId }, ctx);
+  assert.equal(s.plans['2027-01'].incomes.length, 2);
+  assert.equal(s.plans['2027-02'].incomes.length, 1);
+  assert.equal(computeMonth(s, '2027-02').incomeTotalCents, 500000);
+  assert.equal(computeMonth(s, '2027-03').planSourceMonth, '2027-02');
+
+  // Zerar orçamento herdado em março; abril herda a remoção.
+  s = setBudget(s, { month: '2027-03', categoryId: 'cat-mercado', amountCents: 0 }, ctx);
+  assert.equal(computeMonth(s, '2027-03').budgetsTotalCents, 0);
+  assert.equal(computeMonth(s, '2027-04').budgetsTotalCents, 0);
+  assert.equal(computeMonth(s, '2027-01').budgetsTotalCents, 80000);
+
+  // Zerar aporte herdado em abril; maio herda a remoção.
+  s = setContribution(s, { month: '2027-04', goalId, amountCents: 0 }, ctx);
+  assert.equal(computeMonth(s, '2027-04').effectiveContributionsCents, 0);
+  assert.equal(computeMonth(s, '2027-05').effectiveContributionsCents, 0);
+  assert.equal(goalSummaries(s, '2027-03')[0].plannedRawCents, 20000);
+  assert.equal(goalSummaries(s, '2027-04')[0].plannedRawCents, 0);
+
+  // Adicionar receita em maio mantém o restante herdado e passa a valer em junho.
+  s = addIncome(s, { month: '2027-05', label: 'Bônus', amountCents: 10000 }, ctx);
+  assert.equal(computeMonth(s, '2027-05').incomeTotalCents, 510000);
+  assert.equal(computeMonth(s, '2027-06').incomeTotalCents, 510000);
+});
+
+test('zerar valor em mês sem plano anterior não cria plano próprio e não bloqueia herança futura', () => {
+  const ctx = makeCtx();
+  let s = createEmptyState(ctx.now());
+  s = setBudget(s, { month: '2027-02', categoryId: 'cat-mercado', amountCents: 0 }, ctx);
+  assert.equal(s.plans['2027-02'], undefined);
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-mercado', amountCents: 50000 }, ctx);
+  assert.equal(computeMonth(s, '2027-02').budgetsTotalCents, 50000);
+  assert.equal(computeMonth(s, '2027-02').planSourceMonth, '2027-01');
 });
 
 test('compra parcelada gera cronograma e a parcela real baixa a previsão', () => {

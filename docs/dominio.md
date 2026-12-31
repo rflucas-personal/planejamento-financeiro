@@ -33,6 +33,9 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 ## Plano do mês e orçamento
 
 - `plans[YYYY-MM]` guarda `incomes[]`, `budgets{categoryId: cents}` e `contributions{goalId: cents}`.
+- **Plano herdado:** o plano efetivo de um mês é o último plano explícito com chave `<= mês`; se não houver nenhum anterior, é vazio. Assim, o planejamento e os orçamentos de um mês valem para os meses seguintes até que outro mês seja editado.
+- **Editou, virou base:** a primeira edição de receitas, orçamentos ou aportes em um mês materializa uma cópia completa do plano herdado em `plans[mês]` e aplica a alteração; os meses anteriores não mudam e os seguintes passam a herdar esse novo plano. Zerar um valor herdado também conta como edição e é propagado para os seguintes. Definir zero em um mês sem plano anterior e sem valor herdado não cria plano próprio.
+- O seletor do mês informa a origem (`planSourceMonth`) e se o plano é herdado (`planInherited`).
 - **Sobra planejada** = receitas planejadas − soma dos orçamentos − aportes planejados efetivos.
 - Um aporte planejado é limitado ao que falta para a meta: `efetivo = min(planejado, max(meta − saldoAtual, 0))`. Se o objetivo não tem meta (`targetCents = 0`), o valor planejado vale inteiro. Ao atingir a meta, o aporte deixa de consumir a sobra e não há retirada automática de excedente.
 - **Consumo do orçamento** de uma categoria no mês = soma da parte financiada pelo salário dos lançamentos reais domésticos (incluindo estornos negativos). A parte paga por reserva não consome orçamento.

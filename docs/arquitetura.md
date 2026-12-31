@@ -11,6 +11,7 @@ app/
       money.js          centavos, parse/formatação, rateio proporcional
       month.js          YYYY-MM, datas, navegação de meses
       model.js          estado inicial, normalização, IDs, validação de backup
+      plan.js           plano efetivo por mês, herança e materialização do plano próprio
       planning.js       planos, categorias, cartões, regras, parcelas, recorrentes, lançamentos, recebíveis
       wealth.js         objetivos, ativos, posições, aportes, rendimentos, realocações, uso de reserva
       selectors.js      visões derivadas: mês, categoria, fatura, próximos meses, metas
@@ -37,6 +38,8 @@ app/
 ## Modelo de estado
 
 Documento JSON versionado (`schemaVersion: 1`) com `settings`, `categories`, `cards`, `debtors`, `rules`, `plans`, `recurring`, `purchases`, `entries`, `receivables`, `goals`, `assets`, `positions`, `events`, `importBatches` e `meta`. O schema está implementado em `app/js/core/model.js`; mudanças exigem migração testada e ADR.
+
+`plans` guarda apenas planos próprios (meses editados). A ausência de um mês significa herdar o último plano próprio anterior; a regra fica em `app/js/core/plan.js` (ver [ADR 0010](decisoes/0010-plano-mensal-herdado-ate-edicao.md)).
 
 ## Persistência
 

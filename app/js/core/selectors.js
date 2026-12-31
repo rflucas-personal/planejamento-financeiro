@@ -3,10 +3,7 @@ import { METHOD_LABELS } from './model.js';
 import { addMonths, monthRange } from './month.js';
 import { sumCents } from './money.js';
 import { goalSummaries, assetSummaries, goalBalance } from './wealth.js';
-
-export function planFor(state, month) {
-  return state.plans[month] || { incomes: [], budgets: {}, contributions: {} };
-}
+import { resolvePlan } from './plan.js';
 
 export function reservedAmount(entry) {
   if (!Array.isArray(entry.reserveUses)) return 0;
@@ -65,7 +62,8 @@ export function collectForecast(state, month) {
 }
 
 export function computeMonth(state, month) {
-  const plan = planFor(state, month);
+  const resolved = resolvePlan(state, month);
+  const plan = resolved.plan;
   const categoriesById = new Map(state.categories.map((c) => [c.id, c]));
   const cardsById = new Map(state.cards.map((c) => [c.id, c]));
   const goalsById = new Map(state.goals.map((g) => [g.id, g]));
@@ -217,6 +215,8 @@ export function computeMonth(state, month) {
     domesticSpentTotalCents: salarySpentTotalCents + reserveSpentTotalCents,
     reimbursableTotalCents,
     contributionsMadeCents,
+    planSourceMonth: resolved.sourceMonth,
+    planInherited: resolved.inherited,
     entries,
     cardInvoices,
     goalsById: [...goalsById.values()],

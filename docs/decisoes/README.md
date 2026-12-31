@@ -13,3 +13,4 @@ Registro curto das decisões que moldam o Planejamento Financeiro. Cada ADR é i
 | [0007](0007-reservas-posicoes-virtuais-e-rendimento-proporcional.md) | Reservas como posições virtuais com rendimento proporcional | aceito |
 | [0008](0008-reembolsaveis-fora-do-orcamento-e-baixa-integral.md) | Reembolsáveis fora do orçamento e baixa integral | aceito |
 | [0009](0009-escopo-da-versao-1-0.md) | Escopo e limites da versão 1.0 | aceito |
+| [0010](0010-plano-mensal-herdado-ate-edicao.md) | Plano mensal herdado até edição | aceito |
