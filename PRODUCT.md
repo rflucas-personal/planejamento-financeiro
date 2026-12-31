@@ -25,10 +25,11 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 
 ## Capacidades da versão 1.0
 
-- Mês: receitas planejadas, orçamento por categoria, aportes planejados, realizado, previsto e sobra.
+- Mês: receitas planejadas, orçamento por categoria, aportes planejados, realizado, previsto e sobra; totais mostram planejado e realizado lado a lado.
+- Categorias com cor própria e marcador visual nas tabelas; regras de classificação reutilizáveis na importação.
 - Lançamentos manuais de despesas e estornos, com forma de pagamento, vínculo opcional a parcela/recorrente, reembolsável e uso de reserva; edição e exclusão de lançamentos já inseridos.
 - Movimentos: busca e filtros combináveis por competência, categoria, cartão, forma de pagamento, reembolsável, tipo (despesa/crédito) e devedor.
-- Compromissos: compras parceladas e despesas recorrentes; projeção dos próximos meses.
+- Compromissos: compras parceladas em lista (agrupável por categoria) e despesas recorrentes; projeção dos próximos meses.
 - Importação de fatura de cartão e de débito/PIX/dinheiro, com regras de classificação, deduplicação e criação/vínculo de parcelamentos.
 - Reembolsáveis: devedores, recebíveis, baixa integral e resumo de valores em aberto.
 - Reservas: objetivos, metas, aportes, resgates, atualização de saldo, rendimento proporcional, realocação e uso em despesas.

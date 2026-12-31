@@ -31,7 +31,7 @@ import {
   openUpdateBalanceDialog, openWithdrawDialog, openExportBackupDialog,
   openCategoryDialog, openCardDialog, openDebtorDialog, openRuleDialog,
 } from './ui/forms.js';
-import { esc, formatBRL } from './ui/components.js';
+import { esc, formatBRL, paintCategoryColors } from './ui/components.js';
 
 const ROUTES = ['mes', 'lancamentos', 'importar', 'compromissos', 'reservas', 'ajustes'];
 const ROUTE_TITLES = {
@@ -119,6 +119,7 @@ const app = {
     route: routeFromHash(),
     month: readSessionMonth(),
     entriesFilter: { ...EMPTY_ENTRIES_FILTER },
+    purchaseGroupByCategory: false,
     importDraft: {
       kind: 'card',
       text: '',
@@ -223,6 +224,7 @@ function render() {
   else html = renderMonth(app.state, app.ui);
 
   els.view.innerHTML = html;
+  paintCategoryColors(els.view);
   els.view.dataset.route = route;
   document.title = `${ROUTE_TITLES[route] || 'Mês'} — Planejamento Financeiro`;
   updateNav();
@@ -310,6 +312,7 @@ function populateDialogBody() {
   if (!dialogConfig) return;
   clearDialogError();
   els.dialogBody.innerHTML = resolveDialogBody();
+  paintCategoryColors(els.dialogBody);
   if (typeof dialogConfig.onMount === 'function') dialogConfig.onMount(els.dialog);
   const autofocus = els.dialogBody.querySelector('[data-autofocus]');
   if (autofocus instanceof HTMLElement) {
@@ -628,6 +631,10 @@ async function handleAction(action, el) {
       break;
     case 'open-update-balance':
       openUpdateBalanceDialog(app, { assetId: el.dataset.assetId || '' });
+      break;
+    case 'toggle-purchase-group':
+      app.ui.purchaseGroupByCategory = !app.ui.purchaseGroupByCategory;
+      render();
       break;
     case 'open-new-purchase':
       openPurchaseDialog(app);

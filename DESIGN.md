@@ -57,7 +57,8 @@ As fontes são arquivos locais em `app/assets/fonts/`; nenhum carregamento exter
 
 ## Componentes
 
-- **Resumo do mês:** faixa com quatro colunas (Receita, Orçamentos, Aportes, Sobra). A sobra é o número principal; negativa em vermelho com texto “falta”. Abaixo, uma linha de realizado: gasto do salário, uso de reservas e aportes feitos.
+- **Resumo do mês:** faixa com quatro colunas (Receita, Orçamentos, Aportes, Sobra). A sobra é o número principal; negativa em vermelho com texto “falta”. Cada total relevante mostra também uma linha de **realizado** (gasto doméstico, aportes feitos e sobra realizada); abaixo, a faixa de realizado detalha salário, reservas, aportes e reembolsáveis.
+- **Categorias:** cada categoria tem uma cor hexadecimal editável em Ajustes; onde o nome aparece em tabelas, um ponto colorido o acompanha, sempre com o nome em texto (nunca só cor).
 - **Orçamentos:** agrupados por grupo; cada linha tem nome, valor orçado, realizado, restante, previsto e barra fina. Reserva usada aparece como anotação, fora do consumo do orçamento. Estouro é textual (“excedeu R$ …”).
 - **Tabelas:** cabeçalho em caixa alta pequena com `letter-spacing`, linhas de 44 px, divisórias de 1 px, números tabulares. No celular viram cartões com título, valor e metadados.
 - **Chips:** apenas para estado (Reembolsável, Recebido, Meta atingida, Reserva, Estimado, Duplicado). Cores semânticas com texto.

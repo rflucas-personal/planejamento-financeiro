@@ -1,7 +1,7 @@
 // Diálogos de criação/edição. A UI só coleta dados e chama comandos do núcleo;
 // mensagens de erro vindas do núcleo são mostradas no próprio diálogo.
 import {
-  PAYMENT_METHODS, METHOD_LABELS, ASSET_TYPES,
+  PAYMENT_METHODS, METHOD_LABELS, ASSET_TYPES, categoryColor, nextCategoryColor,
 } from '../core/model.js';
 import {
   addIncome, removeIncome, setBudget, setContribution, addPurchase, addEntry, updateEntry,
@@ -827,19 +827,26 @@ export function openCategoryDialog(app, id = null) {
     app.toast('Categoria não encontrada.', 'error');
     return;
   }
+  const initialColor = existing ? categoryColor(existing, app.state.categories.indexOf(existing)) : nextCategoryColor(app.state.categories);
   app.openDialog({
     title: existing ? 'Editar categoria' : 'Nova categoria',
     submitLabel: existing ? 'Salvar categoria' : 'Criar categoria',
     body: `<div class="form-grid">
         ${fieldText('category-name', 'Nome', { value: existing?.name || '', required: true, autofocus: true, placeholder: 'Ex.: Pet' })}
         ${fieldText('category-group', 'Grupo de exibição', { value: existing?.group || 'Outros', required: true, hint: 'Agrupa as linhas na tela Mês, por exemplo “Gatas”.' })}
+        <div class="field">
+          <label for="category-color">Cor da categoria</label>
+          <input id="category-color" name="category-color" type="color" value="${esc(initialColor)}">
+          <p class="field-hint">Marcador visual usado nas tabelas onde a categoria aparece.</p>
+        </div>
       </div>`,
     onSubmit: (values) => {
       const name = String(values.get('category-name') || '');
       const group = String(values.get('category-group') || 'Outros');
+      const color = String(values.get('category-color') || '');
       const next = existing
-        ? updateCategory(app.state, { id: existing.id, name, group }, app.ctx)
-        : addCategory(app.state, { name, group }, app.ctx);
+        ? updateCategory(app.state, { id: existing.id, name, group, color }, app.ctx)
+        : addCategory(app.state, { name, group, color }, app.ctx);
       app.commit(next, existing ? 'Categoria atualizada.' : 'Categoria criada.');
     },
   });

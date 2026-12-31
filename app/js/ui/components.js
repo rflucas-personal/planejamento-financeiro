@@ -47,6 +47,21 @@ export function chip(text, tone = 'neutral') {
   return `<span class="chip chip-${esc(tone)}">${esc(text)}</span>`;
 }
 
+export function categoryTag(name, color) {
+  const safeColor = /^#[0-9a-fA-F]{6}$/.test(String(color || '')) ? color : '#68736e';
+  return `<span class="category-tag"><span class="category-dot" data-category-color="${esc(safeColor)}" aria-hidden="true"></span><span>${esc(name)}</span></span>`;
+}
+
+/** Aplica as cores via CSSOM (CSP não permite style inline no HTML). */
+export function paintCategoryColors(root) {
+  if (!root) return;
+  for (const dot of root.querySelectorAll('[data-category-color]')) {
+    if (!(dot instanceof HTMLElement)) continue;
+    const color = dot.getAttribute('data-category-color') || '';
+    if (/^#[0-9a-fA-F]{6}$/.test(color)) dot.style.backgroundColor = color;
+  }
+}
+
 export function options(items, selected = '') {
   return items
     .map((item) => {

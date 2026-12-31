@@ -8,7 +8,7 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 |---|---|
 | **Mês de competência** | Mês `YYYY-MM` ao qual a despesa pertence no orçamento. Cartão: mês de vencimento da fatura. Débito/PIX/dinheiro: mês da data. |
 | **Plano do mês** | Receitas planejadas, orçamentos por categoria e aportes planejados por objetivo. |
-| **Categoria** | Classificação da despesa, com um grupo de exibição (ex.: Moradia, Alimentação). |
+| **Categoria** | Classificação da despesa, com um grupo de exibição (ex.: Moradia, Alimentação) e uma cor hexadecimal opcional para o marcador visual nas tabelas. Documentos antigos sem cor recebem cores da paleta ao serem validados. |
 | **Orçamento** | Teto de gasto do salário em uma categoria naquele mês. Recorrentes e parcelas previstas ocupam esse teto; não são somados por cima. |
 | **Compra parcelada** | Compra única no cartão com cronograma de parcelas mensais a partir da primeira fatura. |
 | **Parcela prevista** | Valor futuro gerado pelo cronograma de uma compra que ainda não foi baixado por um lançamento real. |
@@ -37,6 +37,7 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 - **Editou, virou base:** a primeira edição de receitas, orçamentos ou aportes em um mês materializa uma cópia completa do plano herdado em `plans[mês]` e aplica a alteração; os meses anteriores não mudam e os seguintes passam a herdar esse novo plano. Zerar um valor herdado também conta como edição e é propagado para os seguintes. Definir zero em um mês sem plano anterior e sem valor herdado não cria plano próprio.
 - O seletor do mês informa a origem (`planSourceMonth`) e se o plano é herdado (`planInherited`).
 - **Sobra planejada** = receitas planejadas − soma dos orçamentos − aportes planejados efetivos.
+- **Sobra realizada** (leitura) = receitas planejadas − gastos domésticos financiados pelo salário − aportes realizados. Não desconta gastos pagos por reserva nem reembolsáveis; é uma comparação com a renda planejada, não uma receita realizada.
 - Um aporte planejado é limitado ao que falta para a meta: `efetivo = min(planejado, max(meta − saldoAtual, 0))`. Se o objetivo não tem meta (`targetCents = 0`), o valor planejado vale inteiro. Ao atingir a meta, o aporte deixa de consumir a sobra e não há retirada automática de excedente.
 - **Consumo do orçamento** de uma categoria no mês = soma da parte financiada pelo salário dos lançamentos reais domésticos (incluindo estornos negativos). A parte paga por reserva não consome orçamento.
 - **Gasto total na categoria** = parte do salário + parte da reserva. Serve para leitura, não para o teto mensal.

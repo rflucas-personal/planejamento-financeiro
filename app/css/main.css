@@ -523,6 +523,21 @@ code {
 .chip-terra { background: var(--terra-soft); color: var(--terra); border-color: rgba(168, 73, 38, 0.28); }
 .chip-blue { background: var(--blue-soft); color: var(--blue); border-color: rgba(46, 93, 120, 0.28); }
 
+.category-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.category-dot {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1px solid rgba(30, 42, 43, 0.16);
+}
+
 .muted { color: var(--muted); }
 .help { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
 .text-red { color: var(--red) !important; }
@@ -595,6 +610,14 @@ code {
 .summary-leftover {
   background: var(--green-soft);
 }
+
+.summary-realized-inline {
+  font-size: 0.78rem;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-realized-inline strong { color: var(--ink); font-weight: 700; }
 
 .summary-leftover .summary-value { color: var(--green-strong); }
 
@@ -846,6 +869,7 @@ input[type="month"],
 input[type="date"],
 input[type="password"],
 input[type="file"],
+input[type="color"],
 select,
 textarea {
   width: 100%;
@@ -1599,7 +1623,19 @@ input::placeholder, textarea::placeholder { color: #7b857f; }
   .responsive-table tbody td.num { text-align: left; white-space: normal; }
   .responsive-table tbody td.cell-actions { text-align: left; }
   .responsive-table tbody tr:hover td { background: transparent; }
-  .responsive-table .group-row { padding: 0; border-bottom: 1px solid var(--line); }
+  .responsive-table .group-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.group-heading .category-tag { color: var(--ink); font-weight: 700; }
+
+.group-row { padding: 0; border-bottom: 1px solid var(--line); }
   .responsive-table .group-row td {
     display: block;
     padding: 7px 14px;
@@ -1646,7 +1682,7 @@ input::placeholder, textarea::placeholder { color: #7b857f; }
   .btn-icon { min-width: 44px; }
   .link-btn { display: inline-flex; align-items: center; min-height: 44px; }
   input[type="text"], input[type="search"], input[type="number"], input[type="month"],
-  input[type="date"], input[type="password"], input[type="file"], select, textarea {
+  input[type="date"], input[type="password"], input[type="file"], input[type="color"], select, textarea {
     min-height: 44px;
   }
   .check-label { min-height: 44px; }

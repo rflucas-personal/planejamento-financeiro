@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeCtx } from './helpers.js';
-import { createEmptyState } from '../../app/js/core/model.js';
+import { createEmptyState, validateStateDoc } from '../../app/js/core/model.js';
 import {
   addIncome, removeIncome, setBudget, setContribution, addCard, addDebtor,
-  addRule, addCategory, removeCategory, removeCard, addRecurring, setRecurringActive,
+  addRule, addCategory, updateCategory, removeCategory, removeCard, addRecurring, setRecurringActive,
   removeRecurring, addPurchase, addEntry, updateEntry, removeEntry, settleReceivable, removePurchase, matchRule,
 } from '../../app/js/core/planning.js';
 import { addGoal, addAsset, contribute, goalBalance, goalSummaries } from '../../app/js/core/wealth.js';
@@ -592,6 +592,55 @@ test('editar vínculo de parcela e recorrência ignora o próprio lançamento e 
   }, ctx);
   assert.equal(s.entries.find((e) => e.id === sepRecEntryId).amountCents, 155000);
   assert.equal(s.entries.filter((e) => e.recurringId === recurringId).length, 2);
+});
+
+test('totais do mês separam planejado, realizado e sobra realizada', () => {
+  let { s, ctx, debtorId } = withCardAndDebtor();
+  s = addIncome(s, { month: '2026-08', label: 'Salário', amountCents: 500000 }, ctx);
+  s = setBudget(s, { month: '2026-08', categoryId: 'cat-mercado', amountCents: 200000 }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-10', description: 'Mercado 1', amountCents: 30000, method: 'pix', categoryId: 'cat-mercado',
+  }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-11', description: 'Mercado 2', amountCents: 20000, method: 'pix', categoryId: 'cat-mercado',
+  }, ctx);
+  s = addEntry(s, {
+    date: '2026-08-12', description: 'Para terceiro', amountCents: 7000, method: 'pix',
+    categoryId: 'cat-mercado', reimbursable: true, debtorId,
+  }, ctx);
+  const m = computeMonth(s, '2026-08');
+  assert.equal(m.budgetsTotalCents, 200000);
+  assert.equal(m.salarySpentTotalCents, 50000);
+  assert.equal(m.domesticSpentTotalCents, 50000);
+  assert.equal(m.reimbursableTotalCents, 7000);
+  assert.equal(m.plannedLeftoverCents, 300000);
+  assert.equal(m.realizedLeftoverCents, 450000);
+});
+
+test('categorias têm cor: padrão, nova automática, edição e documento antigo completa', () => {
+  const ctx = makeCtx();
+  let s = createEmptyState(ctx.now());
+  assert.ok(s.categories.every((c) => /^#[0-9a-f]{6}$/.test(c.color)));
+  assert.equal(new Set(s.categories.map((c) => c.color)).size, s.categories.length);
+
+  s = addCategory(s, { name: 'Nova', group: 'Teste' }, ctx);
+  const added = s.categories.find((c) => c.name === 'Nova');
+  assert.match(added.color, /^#[0-9a-f]{6}$/);
+  assert.equal(s.categories.filter((c) => c.color === added.color).length, 1);
+
+  s = updateCategory(s, { id: added.id, name: 'Nova 2', group: 'Teste', color: '#123456' }, ctx);
+  assert.equal(s.categories.find((c) => c.id === added.id).color, '#123456');
+  assert.throws(() => addCategory(s, { name: 'Cor ruim', group: 'Teste', color: 'azul' }, ctx), /Cor inválida/);
+  assert.throws(() => updateCategory(s, { id: added.id, name: 'Nova 2', group: 'Teste', color: '#12' }, ctx), /Cor inválida/);
+
+  // Documento legado sem cor recebe cores distintas na validação, sem mudar ids.
+  const legacy = createEmptyState(ctx.now());
+  legacy.categories = legacy.categories.map(({ color, ...rest }) => rest);
+  const checked = validateStateDoc(legacy);
+  assert.equal(checked.ok, true);
+  assert.ok(checked.state.categories.every((c) => /^#[0-9a-f]{6}$/.test(c.color)));
+  assert.equal(new Set(checked.state.categories.map((c) => c.color)).size, checked.state.categories.length);
+  assert.deepEqual(checked.state.categories.map((c) => c.id), legacy.categories.map((c) => c.id));
 });
 
 test('regras: padrão mais longo vence e empate fica com a regra mais antiga', () => {

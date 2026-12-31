@@ -1,7 +1,7 @@
 // Tela Ajustes: backup/restauração, dados de exemplo, reinício e cadastros.
 import { summarizeState } from '../core/model.js';
 import {
-  esc, formatBRL, icon, pageHead, sectionHead, formatDateTime, emptyState,
+  esc, formatBRL, icon, pageHead, sectionHead, formatDateTime, emptyState, categoryTag,
 } from './components.js';
 
 function restorePanel(ui) {
@@ -66,7 +66,7 @@ function listCard({ title, subtitle, addAction, addLabel, itemsHtml, emptyText }
 
 function categoriesCard(state) {
   const items = state.categories.map((category) => `<li class="manage-row">
-    <div><strong>${esc(category.name)}</strong><span class="muted">${esc(category.group)}</span></div>
+    <div><strong>${categoryTag(category.name, category.color)}</strong><span class="muted">${esc(category.group)}</span></div>
     <div class="row-actions">
       <button type="button" class="btn btn-sm btn-ghost" data-action="edit-category" data-id="${esc(category.id)}">Editar</button>
       <button type="button" class="btn btn-icon btn-ghost btn-sm" data-action="ask-remove-category" data-id="${esc(category.id)}" aria-label="Excluir categoria ${esc(category.name)}" title="Excluir categoria">${icon('trash', 16)}</button>

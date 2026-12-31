@@ -1,18 +1,19 @@
 // Tela Compromissos: previsões do mês, compras parceladas, recorrências e projeção.
-import { METHOD_LABELS } from '../core/model.js';
+import { METHOD_LABELS, categoryColor } from '../core/model.js';
 import { formatDateShort, monthLabel, monthShortLabel, monthWithCapital, addMonths } from '../core/month.js';
 import {
   computeMonth, projectionRows, purchaseSummaries, recurringSummaries,
 } from '../core/selectors.js';
 import {
-  esc, formatBRL, chip, icon, pageHead, emptyState, sectionHead, monthNav,
+  esc, formatBRL, chip, icon, pageHead, emptyState, sectionHead, monthNav, categoryTag,
 } from './components.js';
 
-function forecastTable(items, categoryNames) {
+function forecastTable(items, categoriesById) {
   const rows = items.map((item) => {
     const meta = item.kind === 'installment'
       ? `Parcela ${item.installmentNumber}/${item.installmentTotal} · ${item.cardName}`
       : `Recorrente · ${METHOD_LABELS[item.method] || item.method}${item.cardName ? ` · ${item.cardName}` : ''}`;
+    const category = categoriesById.get(item.categoryId);
     return `<tr>
       <td data-label="Tipo">${chip('Estimado', 'neutral')}</td>
       <td data-label="Descrição">
@@ -21,7 +22,7 @@ function forecastTable(items, categoryNames) {
           <div class="cell-notes"><span>${esc(meta)}</span></div>
         </div>
       </td>
-      <td data-label="Categoria">${esc(categoryNames.get(item.categoryId) || 'Categoria removida')}</td>
+      <td data-label="Categoria">${category ? categoryTag(category.name, categoryColor(category)) : 'Categoria removida'}</td>
       <td data-label="Valor" class="num">${esc(formatBRL(item.amountCents))}</td>
       <td class="cell-actions" data-label="Ações">
         <button type="button" class="btn btn-sm btn-primary" data-action="launch-forecast" data-source-id="${esc(item.sourceId)}">Lançar</button>
@@ -42,7 +43,40 @@ function forecastTable(items, categoryNames) {
   </div>`;
 }
 
-function purchasesSection(purchases) {
+function purchaseRow(purchase) {
+  const percent = Math.round((purchase.linkedCount / purchase.installmentCount) * 100);
+  const linkedText = purchase.linkedNumbers.length
+    ? purchase.linkedNumbers.join(', ')
+    : 'nenhuma';
+  return `<tr data-testid="purchase-card">
+    <td data-label="Descrição">
+      <div class="cell-main">
+        <strong>${esc(purchase.description)}</strong>
+        <div class="cell-notes"><span>${esc(purchase.cardName)} · primeira fatura ${esc(monthShortLabel(purchase.firstInvoiceMonth))}</span></div>
+        <progress class="budget-progress" max="100" value="${percent}" aria-label="Parcelas lançadas de ${esc(purchase.description)}: ${purchase.linkedCount} de ${purchase.installmentCount}"></progress>
+      </div>
+    </td>
+    <td data-label="Categoria">${categoryTag(purchase.categoryName, purchase.categoryColor)}</td>
+    <td data-label="Parcelas">
+      <div class="cell-main">
+        <strong>${purchase.linkedCount} de ${purchase.installmentCount} lançadas</strong>
+        <div class="cell-notes"><span>Números lançados: ${esc(linkedText)}</span></div>
+      </div>
+    </td>
+    <td data-label="Valor total" class="num"><strong>${esc(formatBRL(purchase.totalCents))}</strong></td>
+    <td data-label="Já lançado" class="num">${esc(formatBRL(purchase.linkedCents))}</td>
+    <td class="cell-actions" data-label="Ações">
+      <div class="row-actions">
+        ${purchase.remainingCount > 0
+          ? `<button type="button" class="btn btn-sm btn-primary" data-action="launch-purchase" data-id="${esc(purchase.id)}">Lançar próxima parcela</button>`
+          : chip('Quitada', 'green')}
+        <button type="button" class="btn btn-sm btn-danger-outline" data-action="ask-remove-purchase" data-id="${esc(purchase.id)}"${purchase.linkedCount > 0 ? ' disabled title="Exclua os lançamentos vinculados antes"' : ''}>Excluir compra</button>
+      </div>
+    </td>
+  </tr>`;
+}
+
+function purchasesSection(purchases, grouped = false) {
   if (purchases.length === 0) {
     return emptyState({
       title: 'Nenhuma compra parcelada',
@@ -50,35 +84,36 @@ function purchasesSection(purchases) {
       actions: `<button type="button" class="btn btn-primary btn-sm" data-action="open-new-purchase">${icon('plus', 16)} Nova compra parcelada</button>`,
     });
   }
-  const cards = purchases.map((purchase) => {
-    const percent = Math.round((purchase.linkedCount / purchase.installmentCount) * 100);
-    const linkedText = purchase.linkedNumbers.length
-      ? purchase.linkedNumbers.join(', ')
-      : 'nenhuma';
-    return `<article class="card purchase-card" data-testid="purchase-card">
-      <div class="purchase-head">
-        <div>
-          <h3>${esc(purchase.description)}</h3>
-          <p class="help">${esc(purchase.cardName)} · ${esc(purchase.categoryName)}</p>
-        </div>
-        <strong class="purchase-total">${esc(formatBRL(purchase.totalCents))}</strong>
-      </div>
-      <progress class="budget-progress" max="100" value="${percent}" aria-label="Parcelas lançadas de ${esc(purchase.description)}: ${purchase.linkedCount} de ${purchase.installmentCount}"></progress>
-      <dl class="purchase-facts">
-        <div><dt>Parcelas</dt><dd>${purchase.linkedCount} de ${purchase.installmentCount} lançadas</dd></div>
-        <div><dt>Já lançado</dt><dd>${esc(formatBRL(purchase.linkedCents))}</dd></div>
-        <div><dt>Primeira fatura</dt><dd>${esc(monthShortLabel(purchase.firstInvoiceMonth))}</dd></div>
-        <div><dt>Números lançados</dt><dd>${esc(linkedText)}</dd></div>
-      </dl>
-      <div class="card-actions">
-        ${purchase.remainingCount > 0
-          ? `<button type="button" class="btn btn-sm btn-primary" data-action="launch-purchase" data-id="${esc(purchase.id)}">Lançar próxima parcela</button>`
-          : chip('Quitada', 'green')}
-        <button type="button" class="btn btn-sm btn-danger-outline" data-action="ask-remove-purchase" data-id="${esc(purchase.id)}"${purchase.linkedCount > 0 ? ' disabled title="Exclua os lançamentos vinculados antes"' : ''}>Excluir compra</button>
-      </div>
-    </article>`;
-  }).join('');
-  return `<div class="card-grid">${cards}</div>`;
+  let body = '';
+  if (!grouped) {
+    body = purchases.map(purchaseRow).join('');
+  } else {
+    const groups = new Map();
+    for (const purchase of purchases) {
+      if (!groups.has(purchase.categoryId)) groups.set(purchase.categoryId, []);
+      groups.get(purchase.categoryId).push(purchase);
+    }
+    const ordered = [...groups.values()].sort((a, b) => a[0].categoryName.localeCompare(b[0].categoryName, 'pt-BR'));
+    for (const items of ordered) {
+      const first = items[0];
+      const totalCents = items.reduce((acc, item) => acc + item.totalCents, 0);
+      body += `<tr class="group-row"><td colspan="6"><div class="group-heading">${categoryTag(first.categoryName, first.categoryColor)}<span>${items.length} compra(s) · ${esc(formatBRL(totalCents))}</span></div></td></tr>`;
+      body += items.map(purchaseRow).join('');
+    }
+  }
+  return `<div class="card table-card">
+    <div class="table-wrap">
+      <table class="data-table responsive-table purchase-table" data-testid="purchase-table">
+        <thead><tr>
+          <th scope="col">Descrição</th><th scope="col">Categoria</th><th scope="col">Parcelas</th>
+          <th scope="col" class="num">Valor total</th><th scope="col" class="num">Já lançado</th>
+          <th scope="col"><span class="sr-only">Ações</span></th>
+        </tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>
+    <p class="table-note">${grouped ? 'Lista agrupada por categoria; cada parcela real baixa a previsão do mês correspondente.' : 'Lista única; cada parcela real baixa a previsão do mês correspondente.'}</p>
+  </div>`;
 }
 
 function recurringSection(list) {
@@ -101,7 +136,7 @@ function recurringSection(list) {
           <div class="cell-notes"><span>Todo dia ${r.day} · ${esc(period)}</span></div>
         </div>
       </td>
-      <td data-label="Categoria">${esc(r.categoryName)}</td>
+      <td data-label="Categoria">${categoryTag(r.categoryName, r.categoryColor)}</td>
       <td data-label="Forma">${esc(method)}</td>
       <td data-label="Valor" class="num">${esc(formatBRL(r.amountCents))}</td>
       <td data-label="Situação">${r.active ? chip('Ativa', 'green') : chip('Pausada', 'neutral')}</td>
@@ -152,11 +187,12 @@ function projectionTable(rows) {
 export function renderCommitments(state, ui) {
   const monthText = monthWithCapital(ui.month);
   const m = computeMonth(state, ui.month);
-  const categoryNames = new Map(state.categories.map((c) => [c.id, c.name]));
+  const categoriesById = new Map(state.categories.map((c) => [c.id, c]));
   const purchases = purchaseSummaries(state);
   const recurring = recurringSummaries(state);
   const projections = projectionRows(state, ui.month, 12);
   const nextMonth = addMonths(ui.month, 1);
+  const groupPurchases = ui.purchaseGroupByCategory === true;
 
   const head = pageHead({
     eyebrow: 'Compromissos',
@@ -175,7 +211,7 @@ export function renderCommitments(state, ui) {
           : 'Nenhuma parcela ou recorrência pendente de lançamento neste mês.',
       })}
       ${m.forecastItems.length
-        ? forecastTable(m.forecastItems, categoryNames)
+        ? forecastTable(m.forecastItems, categoriesById)
         : emptyState({
           title: 'Nada previsto para este mês',
           text: `Nenhuma parcela ou recorrência ativa está pendente em ${monthText}. Você pode navegar para ${monthWithCapital(nextMonth)} ou cadastrar um novo compromisso.`,
@@ -187,9 +223,12 @@ export function renderCommitments(state, ui) {
         id: 'purchases-title',
         title: 'Compras parceladas',
         subtitle: 'Um fato único com cronograma: a parcela real baixa a previsão daquele mês.',
-        action: `<button type="button" class="btn btn-sm" data-action="open-new-purchase">${icon('plus', 16)} Nova compra parcelada</button>`,
+        action: `<div class="row-actions">
+          <button type="button" class="btn btn-sm" data-action="toggle-purchase-group" aria-pressed="${groupPurchases}">${icon('list', 16)} ${groupPurchases ? 'Lista única' : 'Agrupar por categoria'}</button>
+          <button type="button" class="btn btn-sm" data-action="open-new-purchase">${icon('plus', 16)} Nova compra parcelada</button>
+        </div>`,
       })}
-      ${purchasesSection(purchases)}
+      ${purchasesSection(purchases, groupPurchases)}
     </section>
 
     <section class="section" aria-labelledby="recurring-title">

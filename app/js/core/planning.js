@@ -5,6 +5,9 @@ import {
   normalizeText,
   normalizeDescriptionForMatch,
   PAYMENT_METHODS,
+  categoryColor,
+  nextCategoryColor,
+  normalizeCategoryColor,
 } from './model.js';
 import { assertDate, assertMonth, isValidMonth, monthOfDate, addMonths, monthLabel } from './month.js';
 import { assertInt, allocateProportional, formatBRL } from './money.js';
@@ -61,8 +64,11 @@ export function addCategory(state, params, rawCtx) {
   if (state.categories.some((c) => normalizeText(c.name) === normalizeText(name))) {
     throw new Error('Já existe uma categoria com esse nome.');
   }
+  const hasColorInput = params?.color !== undefined && params?.color !== null && String(params.color).trim() !== '';
+  const color = hasColorInput ? normalizeCategoryColor(params.color) : nextCategoryColor(state.categories);
+  if (!color) throw new Error('Cor inválida. Use o formato hexadecimal, por exemplo #1f5c4a.');
   const next = clone(state);
-  next.categories.push({ id: ctx.newId('cat'), name, group });
+  next.categories.push({ id: ctx.newId('cat'), name, group, color });
   return touch(next, ctx);
 }
 
@@ -76,8 +82,12 @@ export function updateCategory(state, params, rawCtx) {
   if (next.categories.some((c) => c.id !== category.id && normalizeText(c.name) === normalizeText(name))) {
     throw new Error('Já existe uma categoria com esse nome.');
   }
+  const hasColorInput = params?.color !== undefined && params?.color !== null && String(params.color).trim() !== '';
+  const color = hasColorInput ? normalizeCategoryColor(params.color) : categoryColor(category, next.categories.indexOf(category));
+  if (!color) throw new Error('Cor inválida. Use o formato hexadecimal, por exemplo #1f5c4a.');
   category.name = name;
   category.group = group;
+  category.color = color;
   return touch(next, ctx);
 }
 

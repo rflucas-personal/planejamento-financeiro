@@ -1,5 +1,5 @@
 // Visões derivadas do estado. Somente leitura, sem relógio e sem efeitos.
-import { METHOD_LABELS } from './model.js';
+import { METHOD_LABELS, categoryColor } from './model.js';
 import { addMonths, monthRange } from './month.js';
 import { sumCents } from './money.js';
 import { goalSummaries, assetSummaries, goalBalance } from './wealth.js';
@@ -102,6 +102,7 @@ export function computeMonth(state, month) {
       categoryId: category.id,
       name: category.name,
       group: category.group,
+      categoryColor: categoryColor(category),
       budgetCents,
       salarySpentCents,
       reserveSpentCents,
@@ -162,6 +163,7 @@ export function computeMonth(state, month) {
       return {
         ...entry,
         categoryName: category ? category.name : 'Categoria removida',
+        categoryColor: category ? categoryColor(category) : '#7b8580',
         categoryGroup: category ? category.group : '',
         cardName: card ? card.name : null,
         debtorName: debtor ? debtor.name : null,
@@ -206,6 +208,7 @@ export function computeMonth(state, month) {
     contributionRows,
     effectiveContributionsCents,
     plannedLeftoverCents,
+    realizedLeftoverCents: incomeTotalCents - salarySpentTotalCents - contributionsMadeCents,
     forecastItems,
     forecastInstallmentsCents,
     forecastRecurringCents,
@@ -277,6 +280,7 @@ export function purchaseSummaries(state) {
       ...purchase,
       cardName: cardsById.get(purchase.cardId)?.name || 'Cartão removido',
       categoryName: categoriesById.get(purchase.categoryId)?.name || 'Categoria removida',
+      categoryColor: categoriesById.has(purchase.categoryId) ? categoryColor(categoriesById.get(purchase.categoryId)) : '#7b8580',
       linkedCount: linked.length,
       linkedNumbers: [...linkedNumbers].sort((a, b) => a - b),
       linkedCents: paidCents,
@@ -292,6 +296,7 @@ export function recurringSummaries(state) {
     ...r,
     cardName: r.cardId ? cardsById.get(r.cardId)?.name || 'Cartão removido' : null,
     categoryName: categoriesById.get(r.categoryId)?.name || 'Categoria removida',
+    categoryColor: categoriesById.has(r.categoryId) ? categoryColor(categoriesById.get(r.categoryId)) : '#7b8580',
     methodLabel: METHOD_LABELS[r.method] || r.method,
   }));
 }

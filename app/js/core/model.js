@@ -10,18 +10,41 @@ export const METHOD_LABELS = {
 };
 export const ASSET_TYPES = ['CDB', 'Tesouro Selic', 'Poupança', 'Conta remunerada', 'Dinheiro', 'Outro'];
 
-export const DEFAULT_CATEGORIES = [
-  { id: 'cat-moradia', name: 'Moradia', group: 'Moradia' },
-  { id: 'cat-mercado', name: 'Mercado', group: 'Alimentação' },
-  { id: 'cat-restaurantes', name: 'Restaurantes', group: 'Alimentação' },
-  { id: 'cat-transporte', name: 'Transporte', group: 'Transporte' },
-  { id: 'cat-saude', name: 'Saúde', group: 'Saúde' },
-  { id: 'cat-educacao', name: 'Educação', group: 'Educação' },
-  { id: 'cat-lazer', name: 'Lazer', group: 'Lazer' },
-  { id: 'cat-casa', name: 'Casa', group: 'Casa' },
-  { id: 'cat-gatas', name: 'Gatas', group: 'Gatas' },
-  { id: 'cat-outros', name: 'Outros', group: 'Outros' },
+export const CATEGORY_COLORS = [
+  '#2e6f95', '#2f7d5c', '#b07d3a', '#8a6d3b', '#b5532f', '#5b5fa8',
+  '#a44a6b', '#3f7a8c', '#7a4b9c', '#6f7f4a', '#c19a2b', '#4d8a5f',
 ];
+
+export const DEFAULT_CATEGORIES = [
+  { id: 'cat-moradia', name: 'Moradia', group: 'Moradia', color: '#8a6d3b' },
+  { id: 'cat-mercado', name: 'Mercado', group: 'Alimentação', color: '#2f7d5c' },
+  { id: 'cat-restaurantes', name: 'Restaurantes', group: 'Alimentação', color: '#c19a2b' },
+  { id: 'cat-transporte', name: 'Transporte', group: 'Transporte', color: '#2e6f95' },
+  { id: 'cat-saude', name: 'Saúde', group: 'Saúde', color: '#b5532f' },
+  { id: 'cat-educacao', name: 'Educação', group: 'Educação', color: '#5b5fa8' },
+  { id: 'cat-lazer', name: 'Lazer', group: 'Lazer', color: '#a44a6b' },
+  { id: 'cat-casa', name: 'Casa', group: 'Casa', color: '#b07d3a' },
+  { id: 'cat-gatas', name: 'Gatas', group: 'Gatas', color: '#7a4b9c' },
+  { id: 'cat-outros', name: 'Outros', group: 'Outros', color: '#6f7f4a' },
+];
+
+export function normalizeCategoryColor(value) {
+  if (typeof value !== 'string') return null;
+  const text = value.trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(text) ? text : null;
+}
+
+/** Cor da categoria: usa a cor válida salva ou a paleta como fallback determinístico. */
+export function categoryColor(category, index = 0) {
+  return normalizeCategoryColor(category?.color) || CATEGORY_COLORS[index % CATEGORY_COLORS.length];
+}
+
+/** Próxima cor livre da paleta para uma nova categoria. */
+export function nextCategoryColor(categories = []) {
+  const used = new Set(categories.map((category, index) => categoryColor(category, index)));
+  return CATEGORY_COLORS.find((color) => !used.has(color))
+    || CATEGORY_COLORS[categories.length % CATEGORY_COLORS.length];
+}
 
 export function clone(value) {
   if (typeof structuredClone === 'function') return structuredClone(value);
@@ -165,6 +188,19 @@ export function validateStateDoc(input) {
   data.schemaVersion = SCHEMA_VERSION;
 
   if (errors.length) return { ok: false, errors, state: null };
+
+  // Categorias antigas podem não ter cor: completa com a paleta sem alterar ids.
+  const usedColors = new Set();
+  data.categories = data.categories.map((category, index) => {
+    let color = normalizeCategoryColor(category.color);
+    if (!color) {
+      color = CATEGORY_COLORS.find((candidate) => !usedColors.has(candidate))
+        || CATEGORY_COLORS[index % CATEGORY_COLORS.length];
+    }
+    usedColors.add(color);
+    return { ...category, color };
+  });
+
   return { ok: true, errors: [], state: data };
 }
 

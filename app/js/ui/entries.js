@@ -1,9 +1,9 @@
 // Tela Lançamentos: todos os movimentos com filtro e valores a receber.
-import { METHOD_LABELS, PAYMENT_METHODS, normalizeText } from '../core/model.js';
+import { METHOD_LABELS, PAYMENT_METHODS, categoryColor, normalizeText } from '../core/model.js';
 import { monthShortLabel, formatDateShort } from '../core/month.js';
 import { reservedAmount, receivableSummaries } from '../core/selectors.js';
 import {
-  esc, formatBRL, chip, icon, pageHead, emptyState, sectionHead,
+  esc, formatBRL, chip, icon, pageHead, emptyState, sectionHead, categoryTag,
 } from './components.js';
 
 function enrichEntries(state) {
@@ -13,9 +13,11 @@ function enrichEntries(state) {
   return state.entries
     .map((entry) => {
       const reservedCents = reservedAmount(entry);
+      const category = categories.get(entry.categoryId);
       return {
         ...entry,
-        categoryName: categories.get(entry.categoryId)?.name || 'Categoria removida',
+        categoryName: category?.name || 'Categoria removida',
+        categoryColor: category ? categoryColor(category) : '#7b8580',
         cardName: entry.cardId ? cards.get(entry.cardId)?.name || 'Cartão removido' : null,
         debtorName: entry.debtorId ? debtors.get(entry.debtorId)?.name || 'Devedor removido' : null,
         methodLabel: METHOD_LABELS[entry.method] || entry.method,
@@ -55,7 +57,7 @@ function entriesTable(entries) {
           ${badges.length || meta.length ? `<div class="cell-notes">${badges.join(' ')} ${meta.length ? `<span>${esc(meta.join(' · '))}</span>` : ''}</div>` : ''}
         </div>
       </td>
-      <td data-label="Categoria">${esc(entry.categoryName)}</td>
+      <td data-label="Categoria">${categoryTag(entry.categoryName, entry.categoryColor)}</td>
       <td data-label="Forma">${esc(method)}</td>
       <td data-label="Valor" class="num${negative ? ' text-green-strong' : ''}">${esc(formatBRL(entry.amountCents))}</td>
       <td class="cell-actions" data-label="Ações">

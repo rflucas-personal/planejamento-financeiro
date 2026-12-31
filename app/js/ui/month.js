@@ -5,7 +5,7 @@ import {
 import { addMonths, monthLabel, monthShortLabel } from '../core/month.js';
 import {
   esc, formatBRL, formatDateShort, monthWithCapital, chip, icon,
-  pageHead, emptyState, sectionHead, monthNav,
+  pageHead, emptyState, sectionHead, monthNav, categoryTag,
 } from './components.js';
 
 function progressBar({ label, value, max = 100, over = false, text = '' }) {
@@ -35,7 +35,7 @@ function budgetTable(rows) {
       body += `<tr class="budget-row">
         <td data-label="Categoria">
           <div class="cell-main">
-            <strong>${esc(row.name)}</strong>
+            <strong>${categoryTag(row.name, row.categoryColor)}</strong>
             ${progressBar({
               label: `Orçamento de ${row.name}`,
               value: row.budgetCents > 0 ? percent : 0,
@@ -94,7 +94,7 @@ function entriesTable(entries) {
           ${entry.competenceMonth ? `<span class="cell-date">Fatura de ${esc(monthShortLabel(entry.competenceMonth))}</span>` : ''}
         </div>
       </td>
-      <td data-label="Categoria">${esc(entry.categoryName)}</td>
+      <td data-label="Categoria">${categoryTag(entry.categoryName, entry.categoryColor)}</td>
       <td data-label="Forma">${esc(method)}</td>
       <td data-label="Valor" class="num ${negative ? 'text-green-strong' : ''}">${esc(formatBRL(entry.amountCents))}</td>
       <td class="cell-actions" data-label="Ações">
@@ -231,18 +231,21 @@ export function renderMonth(state, ui) {
           <p class="summary-label">Orçamentos</p>
           <p class="summary-value">${esc(formatBRL(m.budgetsTotalCents))}</p>
           <p class="summary-note">Teto total das categorias</p>
+          <p class="summary-realized-inline" data-testid="summary-budgets-realized">Realizado: <strong>${esc(formatBRL(m.domesticSpentTotalCents))}</strong></p>
           <button type="button" class="link-btn" data-action="open-budgets">Definir orçamentos</button>
         </div>
         <div class="summary-cell">
           <p class="summary-label">Aportes planejados</p>
           <p class="summary-value">${esc(formatBRL(m.effectiveContributionsCents))}</p>
           <p class="summary-note">${m.contributionRows.some((c) => c.plannedRawCents > c.plannedEffectiveCents) ? 'Limitado ao que falta para as metas' : 'Para objetivos e reservas'}</p>
+          <p class="summary-realized-inline" data-testid="summary-contributions-realized">Realizado: <strong>${esc(formatBRL(m.contributionsMadeCents))}</strong></p>
           <button type="button" class="link-btn" data-action="open-contributions-plan">Planejar aportes</button>
         </div>
         <div class="summary-cell summary-leftover${negativeLeftover ? ' negative' : ''}">
           <p class="summary-label">${negativeLeftover ? 'Falta no mês' : 'Sobra planejada'}</p>
           <p class="summary-value">${esc(formatBRL(m.plannedLeftoverCents))}</p>
           <p class="summary-note">${negativeLeftover ? 'O plano gasta mais do que entra. Ajuste orçamentos ou aportes.' : 'Livre para decidir depois dos compromissos do plano.'}</p>
+          <p class="summary-realized-inline" data-testid="summary-realized-leftover">Sobra realizada: <strong class="${m.realizedLeftoverCents < 0 ? 'text-red' : ''}">${esc(formatBRL(m.realizedLeftoverCents))}</strong></p>
           ${negativeLeftover ? chip('Falta', 'red') : ''}
         </div>
       </div>

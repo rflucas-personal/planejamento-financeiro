@@ -41,6 +41,8 @@ Documento JSON versionado (`schemaVersion: 1`) com `settings`, `categories`, `ca
 
 `plans` guarda apenas planos próprios (meses editados). A ausência de um mês significa herdar o último plano próprio anterior; a regra fica em `app/js/core/plan.js` (ver [ADR 0010](decisoes/0010-plano-mensal-herdado-ate-edicao.md)).
 
+Cada categoria pode ter `color` hexadecimal; a validação preenche categorias antigas sem cor usando a paleta fixa, sem mudar `schemaVersion`. A cor é aplicada via CSSOM depois do render porque a CSP não permite `style` inline no HTML (ver [ADR 0011](decisoes/0011-cor-por-categoria-com-paleta-e-csp.md)).
+
 ## Persistência
 
 - **IndexedDB** `planejamento-financeiro`: store `state` (chave `current`) e store `snapshots` (autoIncrement). Fallback para `localStorage` apenas se IndexedDB não existir.
