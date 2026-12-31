@@ -348,6 +348,9 @@ export function openConfirmMonthDialog(app) {
   const alert = m.faltaCents > 0
     ? `<p class="alert alert-error" role="alert">A receita recebida não cobre o plano deste mês: falta ${esc(formatBRL(m.faltaCents))}. A Emergência não recebe sobra enquanto houver falta.</p>`
     : '';
+  const nettedNote = m.nettedCents > 0
+    ? `<p class="field-hint" data-testid="confirm-netted">Compensação virtual já aplicada neste mês: ${esc(formatBRL(m.nettedCents))}. Ela não entra nos valores abaixo.</p>`
+    : '';
   const assetField = hasAssets
     ? fieldSelect('confirm-asset', 'Investimento de destino dos aportes', assetOptions, { required: true, hint: 'Os aportes entram como transferência, não como despesa.' })
     : '<p class="field-hint span-2">Nenhum investimento cadastrado. Você pode confirmar apenas resgates; para aportes, cadastre um investimento em Reservas.</p>';
@@ -359,7 +362,8 @@ export function openConfirmMonthDialog(app) {
         ${assetField}
         ${fields.join('')}
       </div>
-      ${alert}`,
+      ${alert}
+      ${nettedNote}`,
     onSubmit: (values) => {
       const assetId = String(values.get('confirm-asset') || '');
       const parseOptional = (key) => {
@@ -405,6 +409,15 @@ export function openConfirmMonthDialog(app) {
   });
 }
 
+function pickStrategyAssetId(state, moves) {
+  if (moves.length > 0) {
+    const biggest = [...moves].sort((a, b) => b.amountCents - a.amountCents)[0];
+    if (biggest && biggest.assetId) return biggest.assetId;
+  }
+  const byBalance = [...state.assets].sort((a, b) => b.balanceCents - a.balanceCents)[0];
+  return byBalance ? byBalance.id : '';
+}
+
 export function openMonthStrategyDialog(app) {
   const month = app.ui.month;
   const m = computeMonth(app.state, month);
@@ -413,25 +426,29 @@ export function openMonthStrategyDialog(app) {
   const overAlert = m.nettedOverCents > 0
     ? `<p class="alert alert-error" role="alert" data-testid="strategy-over">Há ${esc(formatBRL(m.nettedOverCents))} de compensação acima do que este mês justifica. A compensação não é revertida automaticamente: revise os lançamentos do mês antes de aplicar de novo.</p>`
     : '';
+  const faltaAlert = m.faltaCents > 0
+    ? `<p class="alert alert-error" role="alert" data-testid="strategy-shortfall">A receita recebida não cobre o plano deste mês: falta ${esc(formatBRL(m.faltaCents))}. A Emergência não recebe sobra enquanto houver falta.</p>`
+    : '';
+  const alerts = `${overAlert}${faltaAlert}`;
   if (!hasPending) {
     app.openDialog({
       title: `Melhor estratégia de ${monthWithCapital(month)}`,
       cancelLabel: 'Fechar',
       submitLabel: null,
-      body: `${overAlert}<p>Nenhum movimento de reserva pendente neste mês. O que já foi confirmado aparece no realizado.</p>`,
+      body: `${alerts}<p>Nenhum movimento de reserva pendente neste mês. O que já foi confirmado aparece no realizado.</p>`,
     });
     return;
   }
   const hasResidualContributions = residualContributions.length > 0;
+  const hasResiduals = hasResidualContributions || residualWithdrawals.length > 0;
   const hasAssets = app.state.assets.length > 0;
   const assetOptions = hasAssets
-    ? options(app.state.assets.map((asset) => ({ value: asset.id, label: `${asset.name} · ${formatBRL(asset.balanceCents)}` })), app.state.assets[0].id)
+    ? options(app.state.assets.map((asset) => ({ value: asset.id, label: `${asset.name} · ${formatBRL(asset.balanceCents)}` })), pickStrategyAssetId(app.state, moves))
     : '';
-  const kindLabel = (kind) => (kind === 'emergency' ? 'Emergência' : kind === 'overflow' ? 'Transbordo' : 'Aporte');
-  const kindNote = (kind) => {
-    if (kind === 'emergency') return ' real · sobra do mês';
-    if (kind === 'overflow') return ' real · transbordo da Emergência';
-    return ' real';
+  const kindLabel = (kind) => {
+    if (kind === 'emergency') return 'Emergência · sobra do mês';
+    if (kind === 'overflow') return 'Transbordo · excedente da Emergência';
+    return 'Aporte planejado';
   };
   const movesHtml = moves.length
     ? `<div class="strategy-block">
@@ -450,7 +467,7 @@ export function openMonthStrategyDialog(app) {
     : '<p class="field-hint" data-testid="strategy-no-moves">Não há resgates e aportes dos dois lados para compensar neste mês. Os movimentos abaixo continuam como aportes ou resgates reais.</p>';
   const residualRows = [
     ...residualContributions.map((item) => `<li class="manage-row" data-testid="strategy-residual-contribution">
-      <div><strong>${esc(item.goalName)}</strong><p class="help">${kindLabel(item.allocationKind)}${kindNote(item.allocationKind)}</p></div>
+      <div><strong>${esc(item.goalName)}</strong><p class="help">${esc(kindLabel(item.allocationKind))} · real</p></div>
       <strong>${esc(formatBRL(item.amountCents))}</strong>
     </li>`),
     ...residualWithdrawals.map((item) => `<li class="manage-row" data-testid="strategy-residual-withdrawal">
@@ -463,9 +480,10 @@ export function openMonthStrategyDialog(app) {
     : hasAssets
       ? fieldSelect('strategy-asset', 'Investimento de destino dos aportes restantes', assetOptions, {
         required: true,
+        dataField: 'strategy-asset',
         hint: 'Só os aportes reais restantes entram neste investimento; a compensação fica onde o dinheiro já está.',
       })
-      : '<p class="field-hint">Nenhum investimento cadastrado. Cadastre um investimento em Reservas para confirmar os aportes restantes.</p>';
+      : '<p class="field-hint" data-testid="strategy-no-assets">Nenhum investimento cadastrado. Cadastre um investimento em Reservas para confirmar os aportes restantes.</p>';
   const residualHtml = residualRows.length
     ? `<div class="strategy-block">
         <h3>Movimentações reais restantes</h3>
@@ -473,28 +491,74 @@ export function openMonthStrategyDialog(app) {
         ${assetField}
       </div>`
     : '';
+  const uncoveredRows = m.goalRows.filter((row) => row.uncoveredCents > 0);
+  const uncoveredHtml = uncoveredRows.length
+    ? `<div class="strategy-block" data-testid="strategy-uncovered">
+        <h3>Fora das reservas</h3>
+        <p class="field-hint">O saldo da reserva não cobre todo o excesso do mês. O restante é gasto do salário e não entra nesta estratégia.</p>
+        <ul class="manage-list">
+          ${uncoveredRows.map((row) => `<li class="manage-row">
+            <div><strong>${esc(row.name)}</strong><p class="help">Descoberto</p></div>
+            <strong>${esc(formatBRL(row.uncoveredCents))}</strong>
+          </li>`).join('')}
+        </ul>
+      </div>`
+    : '';
+  const blockedHtml = m.blockedOverflowCents > 0
+    ? `<p class="field-hint" data-testid="strategy-blocked">O objetivo de destino do transbordo não tem espaço: ${esc(formatBRL(m.blockedOverflowCents))} ficam no caixa do mês.</p>`
+    : '';
+  const onlyNettingField = moves.length > 0 && hasResiduals
+    ? fieldCheckbox('strategy-only-netting', 'Aplicar só a compensação virtual', {
+      hint: 'Move as alocações entre reservas e deixa os aportes e resgates reais pendentes para confirmar depois.',
+    })
+    : '';
+  const noteField = fieldText('strategy-note', 'Nota (opcional)', {
+    attrs: 'maxlength="160"',
+    hint: 'Fica registrada no histórico das movimentações deste mês.',
+  });
   const summary = moves.length
     ? `Há ${formatBRL(totals.pendingWithdrawalsCents)} de resgates e ${formatBRL(totals.pendingContributionsCents)} de aportes previstos. É possível compensar ${formatBRL(totals.nettedCents)} sem movimentar dinheiro.`
-    : `Há ${formatBRL(totals.pendingContributionsCents)} de aportes e ${formatBRL(totals.pendingWithdrawalsCents)} de resgates previstos neste mês.`;
-  const body = `${overAlert}<div class="strategy-summary" data-testid="strategy-summary">
+    : totals.pendingWithdrawalsCents > 0 && totals.pendingContributionsCents > 0
+      ? `Há ${formatBRL(totals.pendingContributionsCents)} de aportes e ${formatBRL(totals.pendingWithdrawalsCents)} de resgates previstos, mas não há como compensar entre eles neste mês.`
+      : totals.pendingContributionsCents > 0
+        ? `Há ${formatBRL(totals.pendingContributionsCents)} de aportes previstos neste mês.`
+        : `Há ${formatBRL(totals.pendingWithdrawalsCents)} de resgates previstos neste mês.`;
+  const body = `${alerts}<div class="strategy-summary" data-testid="strategy-summary">
       <p>${esc(summary)}</p>
       ${moves.length ? `<p class="field-hint">Aporte real restante: <strong>${esc(formatBRL(totals.residualContributionsCents))}</strong> · Resgate real restante: <strong>${esc(formatBRL(totals.residualWithdrawalsCents))}</strong></p>` : ''}
     </div>
     ${movesHtml}
     ${residualHtml}
-    <p class="field-hint strategy-note">Compensação não é resgate nem aporte: não movimenta dinheiro entre investimentos e não entra nos totais de aportes ou resgates reais. O app não calcula IOF nem impostos.</p>`;
+    ${uncoveredHtml}
+    ${blockedHtml}
+    <div class="form-grid">${onlyNettingField}${noteField}</div>
+    <p class="field-hint strategy-note">Compensação não é resgate nem aporte: não movimenta dinheiro e não entra nos totais reais do mês. O app não calcula IOF nem impostos.</p>`;
   app.openDialog({
     title: `Melhor estratégia de ${monthWithCapital(month)}`,
-    description: 'Calculada com o estado atual das reservas, posições e pendências do mês.',
+    description: 'Calculada com o estado atual das reservas, posições e pendências do mês. Para ajustar valores antes de confirmar, use “Confirmar movimentos do mês”.',
     submitLabel: moves.length ? 'Aplicar estratégia' : 'Confirmar movimentos',
     cancelLabel: 'Cancelar',
     body,
+    onMount: (dialog) => {
+      const form = dialog.querySelector('#dialog-form');
+      if (!form) return;
+      const only = form.querySelector('#strategy-only-netting');
+      const assetWrapper = form.querySelector('[data-field="strategy-asset"]');
+      if (!(only instanceof HTMLInputElement) || !(assetWrapper instanceof HTMLElement)) return;
+      const sync = () => { assetWrapper.hidden = only.checked; };
+      only.addEventListener('change', sync);
+      sync();
+    },
     onSubmit: (values) => {
       const assetId = String(values.get('strategy-asset') || '');
-      const next = applyMonthStrategy(app.state, { month, assetId: assetId || undefined }, app.ctx);
-      const message = moves.length
-        ? `Estratégia aplicada: ${formatBRL(totals.nettedCents)} compensados sem movimentar dinheiro.`
-        : 'Movimentos do mês confirmados.';
+      const onlyNetting = values.get('strategy-only-netting') === 'on';
+      const note = String(values.get('strategy-note') || '');
+      const next = applyMonthStrategy(app.state, { month, assetId: assetId || undefined, onlyNetting, note }, app.ctx);
+      const message = onlyNetting
+        ? `Compensação aplicada: ${formatBRL(totals.nettedCents)} sem movimentar dinheiro.`
+        : moves.length
+          ? `Estratégia aplicada: ${formatBRL(totals.nettedCents)} compensados sem movimentar dinheiro.`
+          : 'Movimentos do mês confirmados.';
       app.commit(next, message);
     },
   });

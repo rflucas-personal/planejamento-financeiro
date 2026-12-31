@@ -545,6 +545,10 @@ export function applyMonthStrategy(state, params, rawCtx) {
   const month = assertMonth(params?.month, 'Mês');
   const strategy = planMonthStrategy(state, month);
   const { moves, residualContributions, residualWithdrawals } = strategy;
+  const onlyNetting = params?.onlyNetting === true;
+  if (onlyNetting && moves.length === 0) {
+    throw new Error('Não há compensação virtual para aplicar neste mês.');
+  }
   if (moves.length === 0 && residualContributions.length === 0 && residualWithdrawals.length === 0) {
     throw new Error('Nenhum movimento de reserva pendente neste mês.');
   }
@@ -593,20 +597,24 @@ export function applyMonthStrategy(state, params, rawCtx) {
     });
   }
 
-  if (residualContributions.length > 0) {
-    const asset = next.assets.find((a) => a.id === params?.assetId);
-    if (!asset) throw new Error('Escolha um investimento de destino existente para os aportes restantes.');
-    for (const item of residualContributions) {
-      applyContributionItem(next, {
-        goalId: item.goalId,
-        assetId: asset.id,
-        amountCents: item.amountCents,
-        allocationKind: item.allocationKind,
-      }, { month, date, ctx, source: 'month-strategy', note });
+  // `onlyNetting` aplica só as realocações virtuais e deixa os movimentos reais
+  // pendentes para uma confirmação posterior.
+  if (!onlyNetting) {
+    if (residualContributions.length > 0) {
+      const asset = next.assets.find((a) => a.id === params?.assetId);
+      if (!asset) throw new Error('Escolha um investimento de destino existente para os aportes restantes.');
+      for (const item of residualContributions) {
+        applyContributionItem(next, {
+          goalId: item.goalId,
+          assetId: asset.id,
+          amountCents: item.amountCents,
+          allocationKind: item.allocationKind,
+        }, { month, date, ctx, source: 'month-strategy', note });
+      }
     }
-  }
-  for (const item of residualWithdrawals) {
-    applyWithdrawalItem(next, item, { month, date, rawCtx });
+    for (const item of residualWithdrawals) {
+      applyWithdrawalItem(next, item, { month, date, rawCtx });
+    }
   }
 
   next.meta.revision += 1;

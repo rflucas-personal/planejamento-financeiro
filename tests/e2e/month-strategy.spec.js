@@ -275,3 +275,125 @@ test('compensação acima do que o mês justifica aparece na tabela, no diálogo
   await expect(eventsSection).toContainText('Compensação virtual em CDB Exemplo');
   await expect(eventsSection).toContainText('acima do que o mês justifica');
 });
+
+test('diálogo mostra falta, descoberto e nota; só a compensação deixa o real pendente', async ({ page }) => {
+  await openApp(page);
+
+  await createGoal(page, { name: 'Capital de Giro', mode: 'categories', cap: '1.000,00' });
+  await createGoal(page, { name: 'Aposentadoria Bia', mode: 'fixed' });
+
+  await gotoRoute(page, 'ajustes');
+  const categoriesCard = page.locator('.manage-card', { hasText: 'Categorias' });
+  await categoriesCard.locator('.manage-row', { hasText: 'Mercado' }).first().getByRole('button', { name: 'Editar' }).click();
+  await page.locator('#category-goal').selectOption({ label: 'Capital de Giro' });
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+  const categoryIds = await page.evaluate(() => {
+    const cats = window.__planejamento.getState().categories;
+    return Object.fromEntries(cats.map((c) => [c.name, c.id]));
+  });
+
+  // Investimento com apenas R$ 100,00 no Capital de Giro.
+  await gotoRoute(page, 'reservas');
+  await page.getByRole('button', { name: 'Novo investimento' }).first().click();
+  await page.locator('#asset-name').fill('CDB Exemplo');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+  await page.locator('[data-testid="goal-card"]', { hasText: 'Capital de Giro' }).getByRole('button', { name: 'Aportar' }).click();
+  await page.locator('#contribute-date').fill('2026-07-20');
+  await page.getByLabel('Para Capital de Giro', { exact: true }).fill('100,00');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+
+  // Agosto: orçamento de 300,00, gasto de 500,00 e aporte planejado de 200,00.
+  await gotoRoute(page, 'mes');
+  await page.getByRole('button', { name: 'Definir orçamentos' }).first().click();
+  await page.locator(`#budget-${categoryIds.Mercado}`).fill('300,00');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+  await page.getByRole('button', { name: 'Planejar aportes' }).click();
+  await page.locator('.budget-field', { hasText: 'Aposentadoria Bia' }).locator('input').fill('200,00');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+
+  await addReceivedIncome(page, { date: '2026-08-05', description: 'Salário Exemplo', amount: '500,00' });
+  await addExpense(page, { description: 'Supermercado Exemplo', amount: '500,00', date: '2026-08-10', categoryId: categoryIds.Mercado });
+
+  const allocations = page.locator('section[aria-labelledby="allocations-title"]');
+  const goalRow = (name) => allocations.locator('tbody tr', { hasText: name });
+  const pendingCell = (name) => goalRow(name).locator('td[data-label="Pendente"]');
+  await expect(pendingCell('Capital de Giro')).toContainText('Resgate R$ 100,00');
+  await expect(pendingCell('Capital de Giro')).toContainText('Descoberto R$ 100,00');
+
+  await allocations.getByRole('button', { name: 'Melhor estratégia' }).click();
+  await expect(page.locator('[data-testid="strategy-shortfall"]')).toContainText('falta R$ 100,00');
+  await expect(page.locator('[data-testid="strategy-uncovered"]')).toContainText('Capital de Giro');
+  await expect(page.locator('[data-testid="strategy-uncovered"]')).toContainText('R$ 100,00');
+  await expect(page.locator('[data-testid="strategy-moves"]')).toContainText('Capital de Giro → Aposentadoria Bia');
+  await expect(page.locator('[data-testid="strategy-residual-contribution"]')).toContainText('Aposentadoria Bia');
+  await expect(page.locator('[data-testid="strategy-residual-contribution"]')).toContainText('R$ 100,00');
+  await expect(page.locator('#strategy-asset')).toBeVisible();
+  await expect(page.locator('#strategy-note')).toBeVisible();
+
+  // Só a compensação: o investimento de destino some e o real fica pendente.
+  await page.locator('#strategy-only-netting').check();
+  await expect(page.locator('[data-field="strategy-asset"]')).toBeHidden();
+  await page.locator('#strategy-note').fill('Teste de nota');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+  await expect(page.locator('.toast').last()).toContainText('Compensação aplicada: R$ 100,00');
+
+  await expect(pendingCell('Capital de Giro')).toContainText('Compensado R$ 100,00');
+  await expect(pendingCell('Aposentadoria Bia')).toContainText('Aporte R$ 100,00');
+
+  const snapshot = await page.evaluate(() => {
+    const s = window.__planejamento.getState();
+    return {
+      assetBalance: s.assets[0].balanceCents,
+      netting: s.events.filter((e) => e.type === 'netting' && e.month === '2026-08').map((e) => ({ amount: e.amountCents, note: e.note })),
+      real: s.events.filter((e) => e.month === '2026-08' && (e.type === 'contribution' || e.type === 'withdrawal')).length,
+    };
+  });
+  expect(snapshot.assetBalance).toBe(10000);
+  expect(snapshot.netting).toEqual([{ amount: 10000, note: 'Teste de nota' }]);
+  expect(snapshot.real).toBe(0);
+
+  // O botão do cabeçalho de Reservas abre o mesmo diálogo.
+  await gotoRoute(page, 'reservas');
+  await page.getByRole('button', { name: 'Melhor estratégia' }).first().click();
+  await expect(page.locator('#dialog-title')).toHaveText('Melhor estratégia de Agosto de 2026');
+  await expect(page.locator('[data-testid="strategy-residual-contribution"]')).toContainText('Aposentadoria Bia');
+  await page.locator('#dialog-cancel').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await expect(page.locator('section[aria-labelledby="events-title"]')).toContainText('Teste de nota');
+});
+
+test('sem investimento cadastrado a estratégia mostra o erro no próprio diálogo', async ({ page }) => {
+  await openApp(page);
+  await createGoal(page, { name: 'Aposentadoria Bia', mode: 'fixed' });
+
+  await gotoRoute(page, 'mes');
+  await page.getByRole('button', { name: 'Planejar aportes' }).click();
+  await page.locator('.budget-field', { hasText: 'Aposentadoria Bia' }).locator('input').fill('100,00');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+
+  await page.locator('section[aria-labelledby="allocations-title"]').getByRole('button', { name: 'Melhor estratégia' }).click();
+  await expect(page.locator('[data-testid="strategy-no-assets"]')).toBeVisible();
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#dialog-error')).toBeVisible();
+  await expect(page.locator('#dialog-error')).toContainText('Escolha um investimento de destino existente');
+  await expect(page.locator('#app-dialog')).toBeVisible();
+  await page.locator('#dialog-cancel').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+
+  const events = await page.evaluate(() => window.__planejamento.getState().events.length);
+  expect(events).toBe(0);
+});

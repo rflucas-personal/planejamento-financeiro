@@ -142,7 +142,7 @@ function allocationsTable(goalRows, m) {
         <tbody>${rows}</tbody>
       </table>
     </div>
-    <p class="table-note">Aportes são transferências: entram no fluxo de caixa, mas não são despesa nem receita. ${m.nettedCents > 0 ? `Compensado neste mês: ${esc(formatBRL(m.nettedCents))} em realocações virtuais, sem resgate nem aporte real. ` : ''}${m.nettedOverCents > 0 ? `Compensação acima do que este mês justifica: ${esc(formatBRL(m.nettedOverCents))}. Revise os lançamentos do mês; a compensação não é revertida automaticamente. ` : ''}${m.faltaCents > 0 ? `Receita recebida insuficiente: falta ${esc(formatBRL(m.faltaCents))}.` : 'Sobra real após os compromissos segue para Emergência e, depois do teto, para Futura Casa.'}</p>
+    <p class="table-note">Aportes são transferências: entram no fluxo de caixa, mas não são despesa nem receita. ${m.nettedCents > 0 ? `Compensado neste mês: ${esc(formatBRL(m.nettedCents))} em realocações virtuais, sem resgate nem aporte real. ` : ''}${m.nettedOverCents > 0 ? `Compensação acima do que este mês justifica: ${esc(formatBRL(m.nettedOverCents))}. Revise os lançamentos do mês; a compensação não é revertida automaticamente. ` : ''}${m.blockedOverflowCents > 0 ? `Transbordo sem espaço no objetivo de destino: ${esc(formatBRL(m.blockedOverflowCents))} ficam no caixa do mês. ` : ''}${m.faltaCents > 0 ? `Receita recebida insuficiente: falta ${esc(formatBRL(m.faltaCents))}.` : 'Sobra real após os compromissos segue para Emergência e, depois do teto, para Futura Casa.'}</p>
   </div>`;
 }
 

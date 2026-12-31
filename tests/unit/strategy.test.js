@@ -388,3 +388,33 @@ test('compensação acima do que o mês justifica aparece na linha e no total', 
   assert.equal(aposRow.pendingContributionCents, 0);
   assert.equal(after.nettedOverCents, 15000);
 });
+
+test('aplicar só a compensação mantém os movimentos reais pendentes', () => {
+  const { s: base, ctx, cg, apos, asset } = setupBase();
+  let s = addGoal(base, { name: 'Futura Casa', mode: 'fixed', capCents: 0, targetCents: 0 }, ctx);
+  const futura = s.goals.find((g) => g.name === 'Futura Casa').id;
+  s = withCapitalDeGiroPosition(s, ctx, cg, asset, 50000);
+  s = planWithExcess(s, ctx, { cg, asset });
+  s = setContribution(s, { month: '2027-01', goalId: apos, amountCents: 10000 }, ctx);
+  s = setContribution(s, { month: '2027-01', goalId: futura, amountCents: 10000 }, ctx);
+
+  const next = applyMonthStrategy(s, { month: '2027-01', onlyNetting: true }, ctx);
+  assert.equal(next.assets[0].balanceCents, 50000);
+  assert.equal(next.events.filter((e) => e.type === 'netting').length, 1);
+  assert.equal(next.events.filter((e) => e.month === '2027-01' && (e.type === 'contribution' || e.type === 'withdrawal')).length, 0);
+  assert.equal(goalBalance(next, cg), 40000);
+
+  const month = computeMonth(next, '2027-01');
+  assert.equal(month.nettedCents, 10000);
+  const pending = month.goalRows.reduce((acc, row) => acc + row.pendingContributionCents + row.pendingWithdrawalCents, 0);
+  assert.equal(pending, 10000);
+});
+
+test('aplicar só a compensação sem nada para compensar é recusado', () => {
+  const { s, ctx, apos } = setupBase();
+  const withContribution = setContribution(s, { month: '2027-01', goalId: apos, amountCents: 10000 }, ctx);
+  assert.throws(
+    () => applyMonthStrategy(withContribution, { month: '2027-01', onlyNetting: true }, ctx),
+    /compensação virtual/,
+  );
+});

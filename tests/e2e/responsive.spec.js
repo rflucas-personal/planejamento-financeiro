@@ -154,10 +154,18 @@ test.describe('celular 390×844', () => {
     await page.getByRole('button', { name: 'Melhor estratégia' }).first().tap();
     await expect(page.locator('#app-dialog')).toBeVisible();
     await expect(page.locator('#dialog-title')).toContainText('Melhor estratégia');
+    await expect(page.locator('[data-testid="strategy-summary"]')).toBeVisible();
+    await expect(page.locator('[data-testid="strategy-residuals"]')).toBeVisible();
+    await expect(page.locator('#strategy-asset')).toBeVisible();
+    await expect(page.locator('#strategy-note')).toBeVisible();
     const strategyMetrics = await page.evaluate(() => {
       const dialog = document.getElementById('app-dialog');
       const body = document.querySelector('.dialog-body');
       const rect = dialog.getBoundingClientRect();
+      const controls = ['#strategy-asset', '#strategy-note', '.dialog-body .check-label']
+        .map((selector) => ({ selector, el: document.querySelector(selector) }))
+        .filter((item) => item.el)
+        .map((item) => ({ selector: item.selector, height: item.el.getBoundingClientRect().height }));
       return {
         left: rect.left,
         right: rect.right,
@@ -165,12 +173,16 @@ test.describe('celular 390×844', () => {
         scrollWidth: document.documentElement.scrollWidth,
         bodyScrollWidth: body ? body.scrollWidth : 0,
         bodyClientWidth: body ? body.clientWidth : 0,
+        controls,
       };
     });
     expect(strategyMetrics.left).toBeGreaterThanOrEqual(0);
     expect(strategyMetrics.right).toBeLessThanOrEqual(strategyMetrics.innerWidth);
     expect(strategyMetrics.scrollWidth).toBeLessThanOrEqual(strategyMetrics.innerWidth);
     expect(strategyMetrics.bodyScrollWidth).toBeLessThanOrEqual(strategyMetrics.bodyClientWidth);
+    for (const control of strategyMetrics.controls) {
+      expect(control.height, JSON.stringify(control)).toBeGreaterThanOrEqual(44);
+    }
     await page.screenshot({ path: testInfo.outputPath('mobile-estrategia.png') });
     await page.locator('#dialog-cancel').tap();
     await expect(page.locator('#app-dialog')).toBeHidden();
