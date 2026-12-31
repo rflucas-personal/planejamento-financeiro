@@ -1,0 +1,1100 @@
+// Bootstrap, store, rotas hash, eventos e diálogos do aplicativo.
+// A interface apenas coleta dados e chama comandos puros do núcleo.
+import {
+  createEmptyState, summarizeState, validateStateDoc, clone,
+} from './core/model.js';
+import {
+  loadState, saveState, saveSnapshot,
+} from './storage.js';
+import { createDemoState } from './core/demo.js';
+import {
+  addMonths, isValidMonth, localMonthFromInstant, localDateFromInstant,
+} from './core/month.js';
+import { decryptBackup } from './core/backup.js';
+import { importCsv } from './core/import.js';
+import {
+  removeEntry, removePurchase, removeRecurring, setRecurringActive,
+  removeCategory, removeCard, removeDebtor, removeRule,
+} from './core/planning.js';
+import { removeGoal, removeAsset } from './core/wealth.js';
+import { computeMonth } from './core/selectors.js';
+import { renderMonth } from './ui/month.js';
+import { renderEntries } from './ui/entries.js';
+import { renderImport, importParamsFromDraft } from './ui/import.js';
+import { renderCommitments } from './ui/commitments.js';
+import { renderWealth } from './ui/wealth.js';
+import { renderSettings } from './ui/settings.js';
+import {
+  confirmAction, openIncomeDialog, openBudgetsDialog, openContributionsPlanDialog,
+  openEntryDialog, openSettleDialog, openPurchaseDialog, openRecurringDialog,
+  openGoalDialog, openAssetDialog, openContributeDialog, openReallocateDialog,
+  openUpdateBalanceDialog, openWithdrawDialog, openExportBackupDialog,
+  openCategoryDialog, openCardDialog, openDebtorDialog, openRuleDialog,
+} from './ui/forms.js';
+import { esc, formatBRL } from './ui/components.js';
+
+const ROUTES = ['mes', 'lancamentos', 'importar', 'compromissos', 'reservas', 'ajustes'];
+const ROUTE_TITLES = {
+  mes: 'Mês',
+  lancamentos: 'Lançamentos',
+  importar: 'Importar',
+  compromissos: 'Compromissos',
+  reservas: 'Reservas',
+  ajustes: 'Ajustes',
+};
+const MONTH_STORAGE_KEY = 'planejamento-financeiro:month';
+
+const els = {
+  view: /** @type {HTMLElement} */ (document.getElementById('view')),
+  dialog: /** @type {HTMLDialogElement} */ (document.getElementById('app-dialog')),
+  dialogForm: /** @type {HTMLFormElement} */ (document.getElementById('dialog-form')),
+  dialogTitle: /** @type {HTMLElement} */ (document.getElementById('dialog-title')),
+  dialogDesc: /** @type {HTMLElement} */ (document.getElementById('dialog-desc')),
+  dialogBody: /** @type {HTMLElement} */ (document.getElementById('dialog-body')),
+  dialogError: /** @type {HTMLElement} */ (document.getElementById('dialog-error')),
+  dialogSubmit: /** @type {HTMLButtonElement} */ (document.getElementById('dialog-submit')),
+  dialogCancel: /** @type {HTMLButtonElement} */ (document.getElementById('dialog-cancel')),
+  toastRegion: /** @type {HTMLElement} */ (document.getElementById('toast-region')),
+  syncBanner: /** @type {HTMLElement} */ (document.getElementById('sync-banner')),
+  saveStatus: /** @type {HTMLElement} */ (document.getElementById('save-status')),
+};
+
+const tabId = (() => {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `tab-${Math.random().toString(36).slice(2)}`;
+  }
+})();
+
+function newId(prefix = 'id') {
+  try {
+    return `${prefix}_${crypto.randomUUID()}`;
+  } catch {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+const ctx = {
+  newId,
+  now: () => new Date().toISOString(),
+};
+
+function readSessionMonth() {
+  try {
+    const stored = sessionStorage.getItem(MONTH_STORAGE_KEY);
+    if (stored && isValidMonth(stored)) return stored;
+  } catch {
+    // ignora sessão indisponível
+  }
+  return localMonthFromInstant(ctx.now());
+}
+
+function writeSessionMonth(month) {
+  try {
+    sessionStorage.setItem(MONTH_STORAGE_KEY, month);
+  } catch {
+    // ignora
+  }
+}
+
+function routeFromHash() {
+  const raw = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
+  return ROUTES.includes(raw) ? raw : 'mes';
+}
+
+const app = {
+  state: createEmptyState(ctx.now()),
+  ui: {
+    route: routeFromHash(),
+    month: readSessionMonth(),
+    entriesFilter: { query: '', month: 'all' },
+    importDraft: {
+      kind: 'card',
+      text: '',
+      fileName: '',
+      month: readSessionMonth(),
+      cardId: '',
+      defaultCategoryId: '',
+      overrides: {},
+      previewed: false,
+    },
+    restore: null,
+    restoreError: '',
+  },
+  ctx,
+  commit,
+  toast,
+  download,
+  navigate,
+  openDialog,
+};
+
+// ------------------------------------------------------------------ persistência
+
+let saveChain = Promise.resolve();
+let channel = null;
+let pendingSync = false;
+
+function setSaveStatus(text) {
+  if (els.saveStatus) els.saveStatus.textContent = text;
+}
+
+function persist() {
+  const snapshot = app.state;
+  setSaveStatus('Salvando…');
+  saveChain = saveChain.then(async () => {
+    try {
+      await saveState(snapshot);
+      setSaveStatus('Salvo');
+      if (channel) {
+        try {
+          channel.postMessage({ type: 'state-saved', revision: snapshot.meta.revision, source: tabId });
+        } catch {
+          // ignora canal fechado
+        }
+      }
+    } catch (error) {
+      setSaveStatus('Falha ao salvar');
+      toast(error instanceof Error ? error.message : 'Não foi possível salvar neste navegador.', 'error', 7000);
+    }
+  });
+  return saveChain;
+}
+
+/** Substitui o estado, redesenha a tela, grava localmente e mostra um aviso. */
+function commit(next, message = '') {
+  if (!next) throw new Error('Nenhum estado para salvar.');
+  app.state = next;
+  uiAfterStateChange();
+  render();
+  persist();
+  if (message) toast(message, 'success');
+}
+
+function uiAfterStateChange() {
+  // Mantém o rascunho de importação coerente com cadastros que podem ter mudado.
+  const draft = app.ui.importDraft;
+  if (draft.cardId && !app.state.cards.some((c) => c.id === draft.cardId)) {
+    draft.cardId = '';
+    draft.previewed = false;
+    draft.overrides = {};
+  }
+  if (draft.defaultCategoryId && !app.state.categories.some((c) => c.id === draft.defaultCategoryId)) {
+    draft.defaultCategoryId = '';
+    draft.previewed = false;
+    draft.overrides = {};
+  }
+  if (!draft.defaultCategoryId && app.state.categories.length) {
+    draft.defaultCategoryId = app.state.categories[0].id;
+  }
+  if (!draft.cardId && app.state.cards.length) {
+    draft.cardId = app.state.cards[0].id;
+  }
+  if (app.ui.restore && app.ui.restore.state === app.state) {
+    // O estado restaurado deixou de ser uma pré-visualização.
+    app.ui.restore = null;
+  }
+}
+
+// ------------------------------------------------------------------ renderização
+
+let lastRenderedRoute = null;
+
+function render() {
+  const route = app.ui.route;
+  let html = '';
+  if (route === 'mes') html = renderMonth(app.state, app.ui);
+  else if (route === 'lancamentos') html = renderEntries(app.state, app.ui);
+  else if (route === 'importar') html = renderImport(app.state, app.ui, ctx);
+  else if (route === 'compromissos') html = renderCommitments(app.state, app.ui);
+  else if (route === 'reservas') html = renderWealth(app.state, app.ui);
+  else if (route === 'ajustes') html = renderSettings(app.state, app.ui);
+  else html = renderMonth(app.state, app.ui);
+
+  els.view.innerHTML = html;
+  els.view.dataset.route = route;
+  document.title = `${ROUTE_TITLES[route] || 'Mês'} — Planejamento Financeiro`;
+  updateNav();
+  if (lastRenderedRoute !== route) {
+    lastRenderedRoute = route;
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }
+}
+
+function updateNav() {
+  const route = app.ui.route;
+  document.querySelectorAll('[data-route]').forEach((link) => {
+    const active = link.getAttribute('data-route') === route;
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+}
+
+function navigate(route) {
+  const safe = ROUTES.includes(route) ? route : 'mes';
+  if (location.hash === `#/${safe}`) {
+    app.ui.route = safe;
+    render();
+  } else {
+    location.hash = `#/${safe}`;
+  }
+}
+
+function setMonth(month) {
+  if (!isValidMonth(month)) return;
+  app.ui.month = month;
+  app.ui.importDraft.month = month;
+  writeSessionMonth(month);
+  render();
+}
+
+// ------------------------------------------------------------------ toast e download
+
+function toast(message, tone = 'success', duration = 4000) {
+  const node = document.createElement('div');
+  node.className = `toast toast-${tone}`;
+  node.textContent = message;
+  els.toastRegion.appendChild(node);
+  const remove = () => {
+    if (node.isConnected) node.remove();
+  };
+  setTimeout(remove, tone === 'error' ? Math.max(duration, 7000) : duration);
+}
+
+function download(fileName, text, mime = 'text/plain') {
+  const blob = new Blob([text], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// ------------------------------------------------------------------ diálogos
+
+let dialogConfig = null;
+let dialogSubmitting = false;
+
+function showDialogError(error) {
+  const message = error instanceof Error ? error.message : String(error || 'Não foi possível concluir.');
+  els.dialogError.textContent = message;
+  els.dialogError.hidden = false;
+}
+
+function clearDialogError() {
+  els.dialogError.textContent = '';
+  els.dialogError.hidden = true;
+}
+
+function resolveDialogBody() {
+  if (!dialogConfig) return '';
+  return typeof dialogConfig.body === 'function' ? dialogConfig.body() : (dialogConfig.body || '');
+}
+
+function populateDialogBody() {
+  if (!dialogConfig) return;
+  clearDialogError();
+  els.dialogBody.innerHTML = resolveDialogBody();
+  if (typeof dialogConfig.onMount === 'function') dialogConfig.onMount(els.dialog);
+  const autofocus = els.dialogBody.querySelector('[data-autofocus]');
+  if (autofocus instanceof HTMLElement) {
+    autofocus.focus();
+    if (autofocus instanceof HTMLInputElement && autofocus.type !== 'checkbox') autofocus.select?.();
+  }
+}
+
+function openDialog(config) {
+  if (els.dialog.open) els.dialog.close();
+  dialogConfig = config;
+  els.dialogTitle.textContent = config.title || '';
+  if (config.description) {
+    els.dialogDesc.textContent = config.description;
+    els.dialogDesc.hidden = false;
+  } else {
+    els.dialogDesc.textContent = '';
+    els.dialogDesc.hidden = true;
+  }
+  els.dialogSubmit.hidden = config.submitLabel === null || config.submitLabel === undefined;
+  els.dialogSubmit.textContent = config.submitLabel || 'Salvar';
+  els.dialogSubmit.classList.toggle('btn-danger', Boolean(config.danger));
+  els.dialogSubmit.disabled = false;
+  els.dialogCancel.textContent = config.cancelLabel || 'Cancelar';
+  els.dialogBody.innerHTML = '';
+  clearDialogError();
+  els.dialog.showModal();
+  populateDialogBody();
+}
+
+function closeDialog() {
+  if (els.dialog.open) els.dialog.close();
+}
+
+els.dialog.addEventListener('close', () => {
+  if (els.dialog.open) return;
+  dialogConfig = null;
+  els.dialogBody.innerHTML = '';
+  els.dialogForm.reset();
+  clearDialogError();
+  dialogSubmitting = false;
+});
+
+els.dialogCancel.addEventListener('click', () => closeDialog());
+
+els.dialogForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!dialogConfig || dialogSubmitting) return;
+  const config = dialogConfig;
+  clearDialogError();
+  const values = new FormData(els.dialogForm);
+  // FormData só inclui controles habilitados; normais e checkboxes vêm como string/'on'.
+  dialogSubmitting = true;
+  els.dialogSubmit.disabled = true;
+  try {
+    const result = typeof config.onSubmit === 'function' ? await config.onSubmit(values, els.dialogForm) : undefined;
+    if (result === 'keep') {
+      populateDialogBody();
+      return;
+    }
+    if (els.dialog.open) els.dialog.close();
+  } catch (error) {
+    showDialogError(error);
+  } finally {
+    dialogSubmitting = false;
+    els.dialogSubmit.disabled = false;
+  }
+});
+
+els.dialog.addEventListener('click', async (event) => {
+  const target = event.target instanceof Element ? event.target.closest('[data-dialog-action]') : null;
+  if (!target || !dialogConfig || typeof dialogConfig.onAction !== 'function') return;
+  clearDialogError();
+  try {
+    const result = await dialogConfig.onAction(target.getAttribute('data-dialog-action') || '', target);
+    if (result === 'refresh') populateDialogBody();
+    else if (result === 'close') closeDialog();
+  } catch (error) {
+    showDialogError(error);
+  }
+});
+
+// ------------------------------------------------------------------ ações da tela
+
+function dateInMonth(month, day) {
+  const [year, m] = month.split('-').map(Number);
+  const last = new Date(Date.UTC(year, m, 0)).getUTCDate();
+  const d = Math.min(Math.max(1, Number(day) || 1), last);
+  return `${month}-${String(d).padStart(2, '0')}`;
+}
+
+function openLaunchForecast(sourceId) {
+  const items = computeMonth(app.state, app.ui.month).forecastItems;
+  const item = items.find((i) => i.sourceId === sourceId);
+  if (!item) {
+    toast('Previsão não encontrada. Atualize a tela.', 'error');
+    return;
+  }
+  if (item.kind === 'installment') {
+    const purchase = app.state.purchases.find((p) => p.id === item.purchaseId);
+    if (!purchase) {
+      toast('Compra parcelada não encontrada.', 'error');
+      return;
+    }
+    openEntryDialog(app, {
+      dialogTitle: 'Lançar parcela',
+      submitLabel: 'Adicionar lançamento',
+      method: 'card',
+      cardId: purchase.cardId,
+      categoryId: purchase.categoryId,
+      invoiceMonth: addMonths(purchase.firstInvoiceMonth, item.installmentNumber - 1),
+      purchaseId: purchase.id,
+      description: `${purchase.description} (${item.installmentNumber}/${item.installmentTotal})`,
+      amountCents: item.amountCents,
+    });
+    return;
+  }
+  if (item.kind === 'recurring') {
+    const recurring = app.state.recurring.find((r) => r.id === item.recurringId);
+    if (!recurring) {
+      toast('Recorrência não encontrada.', 'error');
+      return;
+    }
+    openEntryDialog(app, {
+      dialogTitle: 'Lançar recorrência',
+      submitLabel: 'Adicionar lançamento',
+      method: recurring.method,
+      cardId: recurring.cardId || '',
+      invoiceMonth: app.ui.month,
+      categoryId: recurring.categoryId,
+      recurringId: recurring.id,
+      description: recurring.description,
+      amountCents: recurring.amountCents,
+      date: dateInMonth(app.ui.month, recurring.day),
+    });
+  }
+}
+
+function openLaunchPurchase(id) {
+  const purchase = app.state.purchases.find((p) => p.id === id);
+  if (!purchase) {
+    toast('Compra parcelada não encontrada.', 'error');
+    return;
+  }
+  const linked = new Set(
+    app.state.entries.filter((e) => e.purchaseId === purchase.id).map((e) => e.installmentNumber),
+  );
+  let nextNumber = null;
+  for (let n = 1; n <= purchase.installmentCount; n++) {
+    if (!linked.has(n)) {
+      nextNumber = n;
+      break;
+    }
+  }
+  if (nextNumber === null) {
+    toast('Todas as parcelas desta compra já foram lançadas.', 'info');
+    return;
+  }
+  openEntryDialog(app, {
+    dialogTitle: 'Lançar próxima parcela',
+    submitLabel: 'Adicionar lançamento',
+    method: 'card',
+    cardId: purchase.cardId,
+    categoryId: purchase.categoryId,
+    invoiceMonth: addMonths(purchase.firstInvoiceMonth, nextNumber - 1),
+    purchaseId: purchase.id,
+    description: `${purchase.description} (${nextNumber}/${purchase.installmentCount})`,
+    amountCents: purchase.installmentAmounts[nextNumber - 1],
+  });
+}
+
+function openLaunchRecurring(id) {
+  const recurring = app.state.recurring.find((r) => r.id === id);
+  if (!recurring) {
+    toast('Recorrência não encontrada.', 'error');
+    return;
+  }
+  openEntryDialog(app, {
+    dialogTitle: 'Lançar recorrência',
+    submitLabel: 'Adicionar lançamento',
+    method: recurring.method,
+    cardId: recurring.cardId || '',
+    invoiceMonth: app.ui.month,
+    categoryId: recurring.categoryId,
+    recurringId: recurring.id,
+    description: recurring.description,
+    amountCents: recurring.amountCents,
+    date: dateInMonth(app.ui.month, recurring.day),
+  });
+}
+
+function confirmRemoveEntry(id) {
+  const entry = app.state.entries.find((e) => e.id === id);
+  if (!entry) {
+    toast('Lançamento não encontrado.', 'error');
+    return;
+  }
+  const extra = entry.reimbursable
+    ? ' O valor a receber em aberto também será removido.'
+    : entry.reserveUses?.length
+      ? ' O valor usado da reserva será devolvido ao investimento.'
+      : '';
+  confirmAction(app, {
+    title: 'Excluir lançamento',
+    message: `Excluir “${entry.description}” de ${formatBRL(entry.amountCents)}?${extra}`,
+    confirmLabel: 'Excluir lançamento',
+    danger: true,
+    onConfirm: () => {
+      const next = removeEntry(app.state, { id: entry.id }, ctx);
+      commit(next, 'Lançamento excluído.');
+    },
+  });
+}
+
+function openRestorePreview(event) {
+  event?.preventDefault?.();
+  const fileInput = document.getElementById('restore-file');
+  const passwordInput = document.getElementById('restore-password');
+  const file = fileInput instanceof HTMLInputElement ? fileInput.files?.[0] : null;
+  const password = passwordInput instanceof HTMLInputElement ? passwordInput.value : '';
+  app.ui.restore = null;
+  app.ui.restoreError = '';
+  if (!file) {
+    app.ui.restoreError = 'Escolha um arquivo de backup antes de conferir.';
+    render();
+    return;
+  }
+  const fileName = file.name;
+  file.text()
+    .then((text) => decryptBackup(text, password))
+    .then((result) => {
+      app.ui.restore = {
+        state: result.state,
+        exportedAt: result.exportedAt,
+        fileName,
+        counts: summarizeState(result.state),
+      };
+      app.ui.restoreError = '';
+      render();
+    })
+    .catch((error) => {
+      app.ui.restore = null;
+      app.ui.restoreError = error instanceof Error ? error.message : 'Não foi possível ler o backup.';
+      render();
+    });
+}
+
+async function handleAction(action, el) {
+  const id = el.dataset.id || '';
+  switch (action) {
+    case 'reload-sync': {
+      pendingSync = false;
+      els.syncBanner.hidden = true;
+      const loaded = await loadState();
+      if (loaded.state) {
+        const checked = validateStateDoc(loaded.state);
+        if (checked.ok) {
+          app.state = checked.state;
+          uiAfterStateChange();
+          render();
+          toast('Dados atualizados a partir da outra aba.', 'info');
+        }
+      }
+      break;
+    }
+    case 'month-prev':
+      setMonth(addMonths(app.ui.month, -1));
+      break;
+    case 'month-next':
+      setMonth(addMonths(app.ui.month, 1));
+      break;
+    case 'month-today':
+      setMonth(localMonthFromInstant(ctx.now()));
+      break;
+    case 'set-month':
+      setMonth(el.dataset.month || app.ui.month);
+      if (action === 'set-month' && app.ui.route === 'mes') {
+        // já está no mês; apenas atualiza
+      }
+      break;
+    case 'open-entry':
+      openEntryDialog(app);
+      break;
+    case 'open-income':
+      openIncomeDialog(app);
+      break;
+    case 'open-budgets':
+      openBudgetsDialog(app);
+      break;
+    case 'open-contributions-plan':
+      openContributionsPlanDialog(app);
+      break;
+    case 'open-new-goal':
+      openGoalDialog(app);
+      break;
+    case 'edit-goal':
+      openGoalDialog(app, id);
+      break;
+    case 'open-new-asset':
+      openAssetDialog(app);
+      break;
+    case 'open-contribute':
+      openContributeDialog(app, {
+        goalId: el.dataset.goalId || '',
+        assetId: el.dataset.assetId || '',
+      });
+      break;
+    case 'open-withdraw':
+      openWithdrawDialog(app, {
+        goalId: el.dataset.goalId || '',
+        assetId: el.dataset.assetId || '',
+      });
+      break;
+    case 'open-reallocate':
+      openReallocateDialog(app, { assetId: el.dataset.assetId || '' });
+      break;
+    case 'open-update-balance':
+      openUpdateBalanceDialog(app, { assetId: el.dataset.assetId || '' });
+      break;
+    case 'open-new-purchase':
+      openPurchaseDialog(app);
+      break;
+    case 'open-new-recurring':
+      openRecurringDialog(app);
+      break;
+    case 'edit-recurring':
+      openRecurringDialog(app, id);
+      break;
+    case 'launch-forecast':
+      openLaunchForecast(el.dataset.sourceId || '');
+      break;
+    case 'launch-purchase':
+      openLaunchPurchase(id);
+      break;
+    case 'launch-recurring':
+      openLaunchRecurring(id);
+      break;
+    case 'toggle-recurring': {
+      const recurring = app.state.recurring.find((r) => r.id === id);
+      if (!recurring) {
+        toast('Recorrência não encontrada.', 'error');
+        break;
+      }
+      const next = setRecurringActive(app.state, { id, active: !recurring.active }, ctx);
+      commit(next, recurring.active ? 'Recorrência pausada.' : 'Recorrência retomada.');
+      break;
+    }
+    case 'settle-receivable':
+      openSettleDialog(app, id);
+      break;
+    case 'ask-delete-entry':
+      confirmRemoveEntry(id);
+      break;
+    case 'ask-remove-purchase': {
+      const purchase = app.state.purchases.find((p) => p.id === id);
+      if (!purchase) break;
+      confirmAction(app, {
+        title: 'Excluir compra parcelada',
+        message: `Excluir “${purchase.description}”? As parcelas ainda previstas deixam de aparecer nos próximos meses.`,
+        confirmLabel: 'Excluir compra',
+        danger: true,
+        onConfirm: () => {
+          commit(removePurchase(app.state, { id }, ctx), 'Compra parcelada excluída.');
+        },
+      });
+      break;
+    }
+    case 'ask-remove-recurring': {
+      const recurring = app.state.recurring.find((r) => r.id === id);
+      if (!recurring) break;
+      confirmAction(app, {
+        title: 'Excluir recorrência',
+        message: `Excluir “${recurring.description}”? Os lançamentos já feitos permanecem no histórico.`,
+        confirmLabel: 'Excluir recorrência',
+        danger: true,
+        onConfirm: () => {
+          commit(removeRecurring(app.state, { id }, ctx), 'Recorrência excluída.');
+        },
+      });
+      break;
+    }
+    case 'ask-remove-goal': {
+      const goal = app.state.goals.find((g) => g.id === id);
+      if (!goal) break;
+      confirmAction(app, {
+        title: 'Excluir objetivo',
+        message: `Excluir o objetivo “${goal.name}”? Só é possível se não houver saldo, histórico ou aporte planejado.`,
+        confirmLabel: 'Excluir objetivo',
+        danger: true,
+        onConfirm: () => {
+          commit(removeGoal(app.state, { id }, ctx), 'Objetivo excluído.');
+        },
+      });
+      break;
+    }
+    case 'ask-remove-asset': {
+      const asset = app.state.assets.find((a) => a.id === id);
+      if (!asset) break;
+      confirmAction(app, {
+        title: 'Excluir investimento',
+        message: `Excluir o investimento “${asset.name}”? Só é possível se não houver valores alocados nem histórico.`,
+        confirmLabel: 'Excluir investimento',
+        danger: true,
+        onConfirm: () => {
+          commit(removeAsset(app.state, { id }, ctx), 'Investimento excluído.');
+        },
+      });
+      break;
+    }
+    case 'clear-entry-filter':
+      app.ui.entriesFilter = { query: '', month: 'all' };
+      render();
+      break;
+    case 'import-kind': {
+      const kind = el.dataset.kind === 'cash' ? 'cash' : 'card';
+      if (app.ui.importDraft.kind !== kind) {
+        app.ui.importDraft.kind = kind;
+        app.ui.importDraft.previewed = false;
+        app.ui.importDraft.overrides = {};
+        render();
+      }
+      break;
+    }
+    case 'import-clear':
+      app.ui.importDraft.text = '';
+      app.ui.importDraft.fileName = '';
+      app.ui.importDraft.overrides = {};
+      app.ui.importDraft.previewed = false;
+      render();
+      break;
+    case 'import-template': {
+      const kind = app.ui.importDraft.kind;
+      const content = kind === 'card'
+        ? 'data,descricao,valor_centavos,parcela,parcelas\n2026-08-03,Supermercado Exemplo,-18450,,\n2026-07-12,Loja Exemplo 02/06,-9990,2,6\n2026-08-08,Estorno Loja Exemplo,4500,,\n'
+        : 'data,descricao,valor_centavos,forma\n2026-08-05,Padaria Exemplo,-2450,pix\n2026-08-06,Táxi Exemplo,-3800,dinheiro\n2026-08-07,Devolução Exemplo,500,debito\n';
+      const name = kind === 'card' ? 'modelo-fatura-cartao.csv' : 'modelo-debitos-pix-dinheiro.csv';
+      download(name, content, 'text/csv');
+      toast('Modelo CSV baixado.', 'info');
+      break;
+    }
+    case 'import-confirm': {
+      const draft = app.ui.importDraft;
+      if (!draft.previewed) {
+        toast('A pré-visualização está desatualizada. Gere novamente antes de importar.', 'error');
+        render();
+        break;
+      }
+      const result = importCsv(app.state, importParamsFromDraft(draft), ctx);
+      const count = result.preview.summary.newCount;
+      const dup = result.preview.summary.duplicateCount;
+      draft.text = '';
+      draft.fileName = '';
+      draft.overrides = {};
+      draft.previewed = false;
+      if (count > 0) {
+        commit(result.state, `${count} lançamento(s) importado(s).` + (dup > 0 ? ` ${dup} duplicado(s) ignorado(s).` : ''));
+      } else {
+        toast('Nada novo para importar.', 'info');
+        render();
+      }
+      break;
+    }
+    case 'ask-remove-category': {
+      const category = app.state.categories.find((c) => c.id === id);
+      if (!category) break;
+      confirmAction(app, {
+        title: 'Excluir categoria',
+        message: `Excluir a categoria “${category.name}”? Só é possível se ela não estiver em uso em lançamentos, compras, recorrências, regras ou orçamentos.`,
+        confirmLabel: 'Excluir categoria',
+        danger: true,
+        onConfirm: () => {
+          commit(removeCategory(app.state, { id }, ctx), 'Categoria excluída.');
+        },
+      });
+      break;
+    }
+    case 'edit-category':
+      openCategoryDialog(app, id);
+      break;
+    case 'open-new-category':
+      openCategoryDialog(app);
+      break;
+    case 'ask-remove-card': {
+      const card = app.state.cards.find((c) => c.id === id);
+      if (!card) break;
+      confirmAction(app, {
+        title: 'Excluir cartão',
+        message: `Excluir o cartão “${card.name}”? Só é possível se não houver lançamentos, compras, recorrências ou importações vinculadas.`,
+        confirmLabel: 'Excluir cartão',
+        danger: true,
+        onConfirm: () => {
+          commit(removeCard(app.state, { id }, ctx), 'Cartão excluído.');
+        },
+      });
+      break;
+    }
+    case 'open-new-card':
+      openCardDialog(app);
+      break;
+    case 'ask-remove-debtor': {
+      const debtor = app.state.debtors.find((d) => d.id === id);
+      if (!debtor) break;
+      confirmAction(app, {
+        title: 'Excluir devedor',
+        message: `Excluir o devedor “${debtor.name}”? Só é possível se não houver lançamentos ou recebíveis vinculados.`,
+        confirmLabel: 'Excluir devedor',
+        danger: true,
+        onConfirm: () => {
+          commit(removeDebtor(app.state, { id }, ctx), 'Devedor excluído.');
+        },
+      });
+      break;
+    }
+    case 'open-new-debtor':
+      openDebtorDialog(app);
+      break;
+    case 'ask-remove-rule': {
+      const rule = app.state.rules.find((r) => r.id === id);
+      if (!rule) break;
+      confirmAction(app, {
+        title: 'Excluir regra de classificação',
+        message: `Excluir a regra “${rule.pattern}”? As importações futuras deixam de usá-la.`,
+        confirmLabel: 'Excluir regra',
+        danger: true,
+        onConfirm: () => {
+          commit(removeRule(app.state, { id }, ctx), 'Regra excluída.');
+        },
+      });
+      break;
+    }
+    case 'open-new-rule':
+      openRuleDialog(app);
+      break;
+    case 'open-export-backup':
+      openExportBackupDialog(app);
+      break;
+    case 'restore-apply': {
+      const restore = app.ui.restore;
+      if (!restore) break;
+      await saveSnapshot(app.state, 'before-restore');
+      const restored = restore.state;
+      app.ui.restore = null;
+      app.ui.restoreError = '';
+      commit(restored, 'Backup restaurado. Os dados anteriores ficaram em um snapshot local.');
+      break;
+    }
+    case 'restore-cancel':
+      app.ui.restore = null;
+      app.ui.restoreError = '';
+      render();
+      break;
+    case 'load-demo':
+      confirmAction(app, {
+        title: 'Carregar dados de exemplo',
+        message: 'Isto substitui os dados atuais por um cenário sintético completo. Um snapshot local do estado atual é guardado antes, mas exporte um backup se quiser guardá-lo fora do navegador.',
+        confirmLabel: 'Carregar exemplo',
+        onConfirm: async () => {
+          await saveSnapshot(app.state, 'before-demo');
+          const demo = createDemoState(ctx, app.ui.month);
+          commit(demo, 'Dados de exemplo carregados.');
+          navigate('mes');
+        },
+      });
+      break;
+    case 'reset-data':
+      confirmAction(app, {
+        title: 'Reiniciar dados',
+        message: 'Isto deixa o documento vazio, mantendo apenas as categorias padrão. Um snapshot local é guardado antes. Deseja continuar?',
+        confirmLabel: 'Reiniciar dados',
+        danger: true,
+        onConfirm: async () => {
+          await saveSnapshot(app.state, 'before-reset');
+          const empty = createEmptyState(ctx.now());
+          commit(empty, 'Dados reiniciados. Categorias padrão mantidas.');
+          navigate('mes');
+        },
+      });
+      break;
+    default:
+      break;
+  }
+}
+
+// ------------------------------------------------------------------ eventos delegados
+
+document.addEventListener('click', (event) => {
+  const target = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+  if (!target) return;
+  const action = target.getAttribute('data-action');
+  if (!action) return;
+  if (target instanceof HTMLButtonElement && target.disabled) return;
+  event.preventDefault();
+  Promise.resolve(handleAction(action, target)).catch((error) => {
+    toast(error instanceof Error ? error.message : 'Não foi possível concluir a ação.', 'error');
+  });
+});
+
+document.addEventListener('change', (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+
+  if (target.id === 'import-file' && target instanceof HTMLInputElement) {
+    const file = target.files?.[0];
+    if (!file) return;
+    const draft = app.ui.importDraft;
+    file.text().then((text) => {
+      draft.text = text;
+      draft.fileName = file.name;
+      draft.overrides = {};
+      draft.previewed = false;
+      render();
+    }).catch(() => {
+      toast('Não foi possível ler o arquivo escolhido.', 'error');
+    });
+    return;
+  }
+
+  if (target.id === 'import-card' && target instanceof HTMLSelectElement) {
+    const draft = app.ui.importDraft;
+    draft.cardId = target.value;
+    draft.previewed = false;
+    draft.overrides = {};
+    render();
+    return;
+  }
+  if (target.id === 'import-month' && target instanceof HTMLInputElement) {
+    const draft = app.ui.importDraft;
+    draft.month = target.value;
+    draft.previewed = false;
+    draft.overrides = {};
+    render();
+    return;
+  }
+  if (target.id === 'import-default-category' && target instanceof HTMLSelectElement) {
+    const draft = app.ui.importDraft;
+    draft.defaultCategoryId = target.value;
+    draft.previewed = false;
+    draft.overrides = {};
+    render();
+    return;
+  }
+
+  if (target.matches('[data-import-line][data-import-field]')) {
+    const line = target.getAttribute('data-import-line') || '';
+    const field = target.getAttribute('data-import-field') || '';
+    if (!line || !field) return;
+    const draft = app.ui.importDraft;
+    const value = target instanceof HTMLInputElement && target.type === 'checkbox'
+      ? target.checked
+      : (target instanceof HTMLInputElement || target instanceof HTMLSelectElement ? target.value : '');
+    const row = { ...(draft.overrides[line] || {}), [field]: value };
+    if (field === 'reimbursable' && value === false) delete row.debtorId;
+    draft.overrides[line] = row;
+    draft.previewed = true;
+    render();
+    const focusTarget = els.view.querySelector(
+      `[data-import-line="${CSS.escape(line)}"][data-import-field="${CSS.escape(field)}"]`,
+    );
+    if (focusTarget instanceof HTMLElement) focusTarget.focus();
+  }
+});
+
+document.addEventListener('input', (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  if (target.id === 'import-text' && target instanceof HTMLTextAreaElement) {
+    const draft = app.ui.importDraft;
+    draft.text = target.value;
+    if (draft.previewed) {
+      draft.previewed = false;
+      draft.overrides = {};
+    }
+  }
+});
+
+document.addEventListener('submit', (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) return;
+
+  if (form.id === 'entries-filter') {
+    event.preventDefault();
+    const query = form.querySelector('#entries-query');
+    const month = form.querySelector('#entries-month');
+    app.ui.entriesFilter = {
+      query: query instanceof HTMLInputElement ? query.value : '',
+      month: month instanceof HTMLSelectElement ? month.value : 'all',
+    };
+    render();
+    const input = document.getElementById('entries-query');
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+    return;
+  }
+
+  if (form.id === 'import-form') {
+    event.preventDefault();
+    const draft = app.ui.importDraft;
+    const text = form.querySelector('#import-text');
+    const card = form.querySelector('#import-card');
+    const month = form.querySelector('#import-month');
+    const defaultCategory = form.querySelector('#import-default-category');
+    if (text instanceof HTMLTextAreaElement) draft.text = text.value;
+    if (card instanceof HTMLSelectElement) draft.cardId = card.value;
+    if (month instanceof HTMLInputElement) draft.month = month.value;
+    if (defaultCategory instanceof HTMLSelectElement) draft.defaultCategoryId = defaultCategory.value;
+    if (!draft.previewed) {
+      draft.overrides = {};
+    }
+    draft.previewed = true;
+    render();
+    const preview = els.view.querySelector('[data-testid="import-preview"]');
+    if (preview instanceof HTMLElement) preview.scrollIntoView({ behavior: 'auto', block: 'start' });
+    return;
+  }
+
+  if (form.id === 'restore-form') {
+    openRestorePreview(event);
+  }
+});
+
+window.addEventListener('hashchange', () => {
+  app.ui.route = routeFromHash();
+  render();
+});
+
+// ------------------------------------------------------------------ inicialização
+
+async function boot() {
+  try {
+    if (navigator.storage && typeof navigator.storage.persist === 'function') {
+      navigator.storage.persist().catch(() => {});
+    }
+  } catch {
+    // persist é opcional
+  }
+
+  const now = ctx.now();
+  let loaded = { state: null, mode: 'none' };
+  try {
+    loaded = await loadState();
+  } catch {
+    loaded = { state: null, mode: 'none' };
+  }
+  if (loaded.state) {
+    const checked = validateStateDoc(loaded.state);
+    if (checked.ok) {
+      app.state = checked.state;
+    } else {
+      try {
+        await saveSnapshot(loaded.state, 'before-invalid-state-reset');
+      } catch {
+        // ignora
+      }
+      app.state = createEmptyState(now);
+    }
+  } else {
+    app.state = createEmptyState(now);
+  }
+
+  uiAfterStateChange();
+
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      channel = new BroadcastChannel('planejamento-financeiro');
+      channel.addEventListener('message', (event) => {
+        const data = event.data;
+        if (!data || data.type !== 'state-saved' || data.source === tabId) return;
+        if (pendingSync) return;
+        pendingSync = true;
+        if (els.syncBanner) els.syncBanner.hidden = false;
+      });
+    } catch {
+      channel = null;
+    }
+  }
+
+  const initialRoute = routeFromHash();
+  if (!location.hash) history.replaceState(null, '', `#/${initialRoute}`);
+  app.ui.route = initialRoute;
+  render();
+  setSaveStatus(loaded.mode === 'indexeddb' ? 'Salvo localmente' : loaded.mode === 'localstorage' ? 'Salvo no navegador' : 'Pronto');
+
+  // Expõe um gancho mínimo para depuração e testes, sem dados de rede.
+  try {
+    /** @type {any} */ (window).__planejamento = {
+      version: '1.0.0',
+      getState: () => clone(app.state),
+    };
+  } catch {
+    // ignora
+  }
+}
+
+boot().catch((error) => {
+  els.view.innerHTML = `<div class="boot boot-error" role="alert">Não foi possível iniciar o aplicativo: ${esc(error instanceof Error ? error.message : 'erro inesperado')}</div>`;
+});
