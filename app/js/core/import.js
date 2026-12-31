@@ -201,6 +201,20 @@ function findMatchingPurchase(state, {
   return scored[0].purchase;
 }
 
+function recurringDescriptionAliases(state, recurring) {
+  const aliases = [];
+  const main = normalizeText(recurring.description);
+  if (main) aliases.push(main);
+  // Lançamentos reais já vinculados ao modelo ensinam a descrição que aparece
+  // na fatura/extrato (ex.: "Personal trainer" lançado como "INFPAY* AMANDA LAURA").
+  for (const entry of state.entries || []) {
+    if (entry.recurringId !== recurring.id) continue;
+    const alias = normalizeText(entry.description);
+    if (alias && !aliases.includes(alias)) aliases.push(alias);
+  }
+  return aliases;
+}
+
 function findMatchingRecurring(state, {
   kind, method, cardId, competenceMonth, description, amountCents, categoryId,
 }) {
@@ -213,12 +227,11 @@ function findMatchingRecurring(state, {
   });
   if (candidates.length === 0) return null;
   const normalizedDesc = normalizeText(description);
-  const exact = candidates.filter((r) => normalizeText(r.description) === normalizedDesc);
+  const aliasesByRecurring = new Map(candidates.map((r) => [r, recurringDescriptionAliases(state, r)]));
+  const exact = candidates.filter((r) => aliasesByRecurring.get(r).includes(normalizedDesc));
   if (exact.length === 1) return exact[0];
-  const descMatches = candidates.filter((r) => {
-    const normalizedRec = normalizeText(r.description);
-    return normalizedRec && (normalizedDesc.includes(normalizedRec) || normalizedRec.includes(normalizedDesc));
-  });
+  const descMatches = candidates.filter((r) => aliasesByRecurring.get(r).some((alias) =>
+    alias && (normalizedDesc.includes(alias) || alias.includes(normalizedDesc))));
   if (descMatches.length > 0) {
     const pool = exact.length > 0 ? exact : descMatches;
     const byAmount = pool.filter((r) => r.amountCents === amountCents);

@@ -17,3 +17,4 @@ Registro curto das decisões que moldam o Planejamento Financeiro. Cada ADR é i
 | [0011](0011-cor-por-categoria-com-paleta-e-csp.md) | Cor por categoria com paleta e CSP | aceito |
 | [0012](0012-orcamentos-vinculados-a-reservas-e-receitas-recebidas.md) | Orçamentos vinculados a reservas e receitas recebidas | aceito |
 | [0013](0013-ocorrencias-automaticas-como-realizado.md) | Parcelas e recorrências como ocorrências automáticas realizadas | aceito |
+| [0014](0014-importacao-atualiza-valor-da-recorrencia-no-mes.md) | Importação atualiza o valor da recorrência no mês | aceito |

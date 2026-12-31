@@ -477,3 +477,70 @@ test('override de categoria em parcela importada propaga para a compra e parcela
   const october = computeMonth(next, '2026-10').entries.find((entry) => entry.auto && entry.autoKind === 'installment');
   assert.equal(october.categoryId, 'cat-lazer');
 });
+
+test('importação de mês seguinte atualiza o valor da recorrência mesmo quando o valor varia', () => {
+  let { s, ctx, cardId } = baseState();
+  s = addRecurring(s, {
+    description: 'Luz (BMB*LIGHT)', amountCents: 84041, categoryId: 'cat-casa',
+    method: 'card', cardId, day: 18, startMonth: '2027-01',
+  }, ctx);
+  s = addRecurring(s, {
+    description: 'Personal trainer', amountCents: 29400, categoryId: 'cat-saude',
+    method: 'card', cardId, day: 10, startMonth: '2027-01',
+  }, ctx);
+  s = addRecurring(s, {
+    description: 'Faxina casa', amountCents: 336000, categoryId: 'cat-casa',
+    method: 'pix', day: 5, startMonth: '2027-01',
+  }, ctx);
+  const personal = s.recurring.find((r) => r.description === 'Personal trainer');
+  // Mês anterior importado e vinculado ensina a descrição real do personal trainer.
+  s = addEntry(s, {
+    date: '2027-01-10', description: 'INFPAY* AMANDA LAURA', amountCents: 29400, method: 'card',
+    cardId, invoiceMonth: '2027-01', categoryId: 'cat-saude', recurringId: personal.id,
+  }, ctx);
+  assert.equal(computeMonth(s, '2027-02').entries.filter((e) => e.auto).length, 3);
+
+  // Fatura de fevereiro com valores diferentes do modelo em ambos os cartões.
+  const cardCsv = [
+    'data,descricao,valor_centavos,parcela,parcelas',
+    '2027-01-18,BMB*LIGHT,-95000,,',
+    '2027-01-10,INFPAY* AMANDA LAURA,-31000,,',
+  ].join('\n');
+  const preview = previewImport(s, {
+    kind: 'card', text: cardCsv, month: '2027-02', cardId,
+  }, ctx);
+  assert.equal(preview.ok, true, preview.errors.join('; '));
+  assert.equal(preview.summary.newCount, 2);
+  assert.equal(preview.rows.every((row) => /Vincula à recorrência/.test(row.action)), true);
+  const next = preview.nextState;
+  const feb = computeMonth(next, '2027-02');
+  const luz = feb.entries.find((entry) => entry.description === 'BMB*LIGHT');
+  const personalEntry = feb.entries.find((entry) => entry.description === 'INFPAY* AMANDA LAURA');
+  assert.equal(luz.amountCents, 95000);
+  assert.equal(luz.categoryId, 'cat-casa');
+  assert.equal(luz.auto, false);
+  assert.equal(personalEntry.amountCents, 31000);
+  assert.equal(personalEntry.categoryId, 'cat-saude');
+  assert.equal(personalEntry.auto, false);
+  // Não sobra a ocorrência automática do mesmo modelo no mês importado.
+  assert.equal(feb.entries.filter((entry) => entry.auto && entry.recurringId === personal.id).length, 0);
+  assert.equal(feb.entries.filter((entry) => entry.auto && entry.description.startsWith('Luz')).length, 0);
+  // Os meses seguintes continuam usando o valor base do modelo.
+  const mar = computeMonth(next, '2027-03');
+  assert.equal(mar.entries.find((entry) => entry.auto && entry.description.startsWith('Luz')).amountCents, 84041);
+  assert.equal(mar.entries.find((entry) => entry.auto && entry.recurringId === personal.id).amountCents, 29400);
+
+  // PIX de faxina com valor diferente também assume o mês.
+  const cashCsv = 'data,descricao,valor_centavos,forma\n2027-02-05,Faxina,-350000,pix\n';
+  const cash = previewImport(next, { kind: 'cash', text: cashCsv }, ctx);
+  assert.equal(cash.ok, true, cash.errors.join('; '));
+  assert.equal(cash.summary.newCount, 1);
+  assert.match(cash.rows[0].action, /Vincula à recorrência/);
+  const febCash = computeMonth(cash.nextState, '2027-02');
+  const faxina = febCash.entries.find((entry) => entry.description === 'Faxina');
+  assert.equal(faxina.amountCents, 350000);
+  assert.equal(faxina.categoryId, 'cat-casa');
+  assert.equal(faxina.auto, false);
+  assert.equal(febCash.entries.filter((entry) => entry.auto && entry.description === 'Faxina casa').length, 0);
+  assert.equal(computeMonth(cash.nextState, '2027-03').entries.find((entry) => entry.auto && entry.description === 'Faxina casa').amountCents, 336000);
+});

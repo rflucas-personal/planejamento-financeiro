@@ -30,7 +30,7 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 - Categorias com cor própria e marcador visual nas tabelas; regras de classificação reutilizáveis na importação.
 - Lançamentos manuais de despesas e estornos, com forma de pagamento, vínculo opcional a parcela/recorrente, reembolsável e uso de reserva; edição inline nas tabelas de Mês e Movimentos, edição completa em diálogo e exclusão de lançamentos já inseridos; reclassificar uma parcela atualiza a compra parcelada e todas as parcelas futuras.
 - Movimentos: busca e filtros combináveis por competência, categoria, cartão, forma de pagamento, reembolsável, tipo (despesa/crédito) e devedor; parcelas e recorrências aparecem como movimentos realizados automáticos do mês, sem botão de lançar, e podem ser excluídas no mês se o gasto mudar ou não acontecer.
-- Importação futura reconhece parcelas e recorrências existentes, mantém a categoria e marca a mesma movimentação como duplicada em vez de criar outra.
+- Importação futura reconhece parcelas e recorrências existentes (inclusive com valor diferente no mês), mantém a categoria, substitui a ocorrência automática daquele mês pelo valor importado e marca a mesma movimentação como duplicada em vez de criar outra.
 - Compromissos: compras parceladas em lista (agrupável por categoria), despesas recorrentes e ocorrências automáticas do mês; projeção dos próximos meses já com parcelas e recorrências no realizado.
 - Importação de fatura de cartão e de débito/PIX/dinheiro, com regras de classificação, deduplicação e criação/vínculo de parcelamentos.
 - Reembolsáveis: devedores, recebíveis, baixa integral e resumo de valores em aberto.

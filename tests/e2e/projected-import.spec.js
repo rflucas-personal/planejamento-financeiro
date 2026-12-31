@@ -104,3 +104,50 @@ test('parcelas e recorrências automáticas entram no realizado; importação fu
   await expect(preview).toContainText('Lazer');
   await expect(preview).toContainText('Casa');
 });
+
+test('importar recorrência com valor diferente atualiza só aquele mês', async ({ page }) => {
+  await openApp(page);
+  await createCard(page, 'Cartão Teste');
+  await gotoRoute(page, 'compromissos');
+  await page.getByRole('button', { name: 'Nova recorrência' }).first().click();
+  await expect(page.locator('#dialog-title')).toHaveText('Nova recorrência');
+  await page.locator('#recurring-description').fill('Luz (BMB*LIGHT)');
+  await page.locator('#recurring-amount').fill('840,41');
+  await page.locator('#recurring-category').selectOption('cat-casa');
+  await page.locator('#recurring-method').selectOption('card');
+  await page.locator('#recurring-card').selectOption({ label: 'Cartão Teste' });
+  await page.locator('#recurring-day').fill('18');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+
+  await gotoRoute(page, 'importar');
+  await page.locator('#import-card').selectOption({ label: 'Cartão Teste' });
+  await page.locator('#import-month').fill('2026-09');
+  await page.locator('#import-text').fill('data,descricao,valor_centavos,parcela,parcelas\n2026-08-18,BMB*LIGHT,-95000,,\n');
+  await page.getByRole('button', { name: 'Pré-visualizar' }).click();
+  const preview = page.locator('[data-testid="import-preview"]');
+  await expect(preview).toContainText('Vincula à recorrência "Luz (BMB*LIGHT)"');
+  await page.locator('[data-testid="import-confirm"]').click();
+  await expect(preview).toHaveCount(0);
+  await waitSaved(page);
+
+  await gotoRoute(page, 'mes');
+  await page.getByRole('button', { name: 'Próximo mês' }).click();
+  await expect(page.locator('#view .page-head h1')).toHaveText('Setembro de 2026');
+  const entries = page.locator('section[aria-labelledby="entries-title"]');
+  await expect(entries.locator('tbody tr')).toHaveCount(1);
+  await expect(entries).toContainText('BMB*LIGHT');
+  await expect(entries).toContainText('R$ 950,00');
+  await expect(entries).toContainText('Recorrente');
+  await expect(entries.locator('[data-testid="auto-entry"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="summary-budgets-realized"]')).toContainText('R$ 950,00');
+  await expect(page.locator('.budget-row', { hasText: 'Casa' }).first()).toContainText('R$ 950,00');
+
+  // No mês seguinte, sem importação, a recorrência volta ao valor base.
+  await page.getByRole('button', { name: 'Próximo mês' }).click();
+  await expect(page.locator('#view .page-head h1')).toHaveText('Outubro de 2026');
+  await expect(entries.locator('[data-testid="auto-entry"]')).toHaveCount(1);
+  await expect(entries).toContainText('Luz (BMB*LIGHT)');
+  await expect(entries).toContainText('R$ 840,41');
+});
