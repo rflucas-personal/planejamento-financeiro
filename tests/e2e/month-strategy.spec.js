@@ -364,6 +364,12 @@ test('diálogo mostra falta, descoberto e nota; só a compensação deixa o real
   expect(snapshot.netting).toEqual([{ amount: 10000, note: 'Teste de nota' }]);
   expect(snapshot.real).toBe(0);
 
+  // Movimentos: a compensação não é transferência e não aparece nessa lista.
+  await gotoRoute(page, 'lancamentos');
+  const transfers = page.locator('section[aria-labelledby="transfers-title"]');
+  await expect(transfers).toContainText('Aporte para CDB Exemplo');
+  await expect(transfers).not.toContainText('Compensação');
+
   // O botão do cabeçalho de Reservas abre o mesmo diálogo.
   await gotoRoute(page, 'reservas');
   await page.getByRole('button', { name: 'Melhor estratégia' }).first().click();

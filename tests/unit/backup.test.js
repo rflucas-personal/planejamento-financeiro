@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeCtx } from './helpers.js';
 import { createEmptyState, validateStateDoc, summarizeState } from '../../app/js/core/model.js';
-import { addIncome } from '../../app/js/core/planning.js';
+import {
+  addIncome, updateCategory, setBudget, setContribution, addEntry, addReceivedIncome,
+} from '../../app/js/core/planning.js';
+import { addGoal, addAsset, contribute } from '../../app/js/core/wealth.js';
+import { applyMonthStrategy } from '../../app/js/core/allocations.js';
 import {
   createEncryptedBackup, decryptBackup, markBackupDone, validateBackupPassword,
   BACKUP_FORMAT, KDF_ITERATIONS,
@@ -129,4 +133,38 @@ test('dados de demonstração são sintéticos, coerentes e exercitam todas as r
   assert.ok(nextEntries.some((entry) => entry.auto && entry.autoKind === 'recurring'));
   assert.ok(nextEntries.some((entry) => entry.auto && entry.description.startsWith('Curso Exemplo')));
   assert.ok(summarizeState(s).entries >= 8);
+});
+
+test('backup preserva eventos de compensação virtual', async () => {
+  const ctx = makeCtx('2026-12-31T12:00:00.000Z');
+  let s = createEmptyState(ctx.now());
+  s = addGoal(s, { name: 'Capital de Giro', mode: 'categories', capCents: 100000, targetCents: 0 }, ctx);
+  const cg = s.goals[s.goals.length - 1].id;
+  s = addGoal(s, { name: 'Aposentadoria Bia', mode: 'fixed', capCents: 0, targetCents: 0 }, ctx);
+  const apos = s.goals[s.goals.length - 1].id;
+  s = updateCategory(s, { id: 'cat-mercado', name: 'Mercado', group: 'Alimentação', goalId: cg }, ctx);
+  s = addAsset(s, { name: 'CDB Teste', type: 'CDB', balanceCents: 0 }, ctx);
+  const asset = s.assets[0].id;
+  s = contribute(s, { assetId: asset, date: '2026-12-20', allocations: [{ goalId: cg, amountCents: 50000 }] }, ctx);
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-mercado', amountCents: 50000 }, ctx);
+  s = addReceivedIncome(s, { date: '2027-01-05', description: 'Salário recebido', amountCents: 200000 }, ctx);
+  s = addEntry(s, { date: '2027-01-10', description: 'Mercado', amountCents: 60000, method: 'pix', categoryId: 'cat-mercado' }, ctx);
+  s = setContribution(s, { month: '2027-01', goalId: apos, amountCents: 10000 }, ctx);
+  const applied = applyMonthStrategy(s, { month: '2027-01' }, ctx);
+  const netting = applied.events.find((event) => event.type === 'netting');
+  assert.ok(netting);
+
+  const text = await createEncryptedBackup(applied, 'senha-forte-teste', '2026-12-31T12:05:00.000Z');
+  const decrypted = await decryptBackup(text, 'senha-forte-teste');
+  assert.deepEqual(decrypted.state.events.find((event) => event.type === 'netting'), netting);
+
+  const validated = validateStateDoc(decrypted.state);
+  assert.equal(validated.ok, true);
+  const kept = validated.state.events.find((event) => event.type === 'netting');
+  assert.equal(kept.amountCents, 10000);
+  assert.equal(kept.allocationKind, 'plan');
+  assert.equal(kept.fromGoalId, cg);
+  assert.equal(kept.toGoalId, apos);
+  const month = computeMonth(validated.state, '2027-01');
+  assert.equal(month.nettedCents, 10000);
 });

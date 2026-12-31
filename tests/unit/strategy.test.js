@@ -10,7 +10,7 @@ import {
 } from '../../app/js/core/planning.js';
 import { computeMonth } from '../../app/js/core/selectors.js';
 import {
-  planMonthStrategy, applyMonthStrategy,
+  planMonthStrategy, applyMonthStrategy, computeAllocations,
 } from '../../app/js/core/allocations.js';
 
 function setupBase() {
@@ -417,4 +417,53 @@ test('aplicar só a compensação sem nada para compensar é recusado', () => {
     () => applyMonthStrategy(withContribution, { month: '2027-01', onlyNetting: true }, ctx),
     /compensação virtual/,
   );
+});
+
+test('planejar a estratégia não altera o estado', () => {
+  const { s: base, ctx, cg, apos, asset } = setupBase();
+  let s = withCapitalDeGiroPosition(base, ctx, cg, asset, 50000);
+  s = planWithExcess(s, ctx, { cg, asset });
+  s = setContribution(s, { month: '2027-01', goalId: apos, amountCents: 10000 }, ctx);
+  const snapshot = JSON.stringify(s);
+
+  const strategy = planMonthStrategy(s, '2027-01');
+  assert.ok(strategy.moves.length > 0);
+  computeAllocations(s, '2027-01');
+  computeMonth(s, '2027-01');
+  assert.equal(JSON.stringify(s), snapshot);
+});
+
+test('estratégia não compensa além do saldo e mantém o descoberto fora', () => {
+  const { s: base, ctx, cg, apos, asset } = setupBase();
+  let s = withCapitalDeGiroPosition(base, ctx, cg, asset, 5000);
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-mercado', amountCents: 30000 }, ctx);
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-lazer', amountCents: 20000 }, ctx);
+  s = addReceivedIncome(s, { date: '2027-01-05', description: 'Salário recebido', amountCents: 200000 }, ctx);
+  // Gasto de 80.000 contra orçamento de 50.000: excesso de 30.000 com só 5.000 de saldo.
+  s = addEntry(s, { date: '2027-01-10', description: 'Mercado', amountCents: 45000, method: 'pix', categoryId: 'cat-mercado' }, ctx);
+  s = addEntry(s, { date: '2027-01-11', description: 'Lazer', amountCents: 35000, method: 'pix', categoryId: 'cat-lazer' }, ctx);
+  s = setContribution(s, { month: '2027-01', goalId: apos, amountCents: 10000 }, ctx);
+
+  const before = computeMonth(s, '2027-01');
+  const cgRow = before.goalRows.find((r) => r.id === cg);
+  assert.equal(cgRow.rawWithdrawalCents, 30000);
+  assert.equal(cgRow.pendingWithdrawalCents, 5000);
+  assert.equal(cgRow.uncoveredCents, 25000);
+
+  const strategy = planMonthStrategy(s, '2027-01');
+  assert.equal(strategy.totals.nettedCents, 5000);
+  assert.equal(strategy.residualWithdrawals.length, 0);
+  assert.deepEqual(strategy.residualContributions.map((item) => item.amountCents), [5000]);
+
+  const next = applyMonthStrategy(s, { month: '2027-01', assetId: asset }, ctx);
+  assert.equal(goalBalance(next, cg), 0);
+  assert.equal(goalBalance(next, apos), 10000);
+  assert.equal(next.assets[0].balanceCents, 10000);
+  assert.equal(next.events.filter((e) => e.month === '2027-01' && e.type === 'withdrawal').length, 0);
+
+  const after = computeMonth(next, '2027-01');
+  const row = after.goalRows.find((r) => r.id === cg);
+  assert.equal(row.uncoveredCents, 25000);
+  assert.equal(row.pendingWithdrawalCents, 0);
+  assert.equal(after.goalRows.find((r) => r.id === apos).pendingContributionCents, 0);
 });
