@@ -1,0 +1,27 @@
+node_modules/
+.DS_Store
+*.log
+.env
+.env.*
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+.playwright-mcp/
+coverage/
+
+# Nunca versionar dados financeiros reais, backups ou importações pessoais.
+*.xlsx
+*.xls
+*.pdf
+*.ofx
+*.ofc
+*.csv
+*.pfbk
+backups/
+imports/
+dados/
+private/
+
+# Rascunho local do usuário; a versão curada é PRODUCT.md.
+produto.md

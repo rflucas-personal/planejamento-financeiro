@@ -1,0 +1,23 @@
+{
+  "name": "planejamento-financeiro",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Planejamento financeiro familiar local-first, estático e privado.",
+  "scripts": {
+    "serve": "python3 -m http.server 4173 --directory app",
+    "check:js": "node scripts/check-js.mjs",
+    "check:types": "tsc --noEmit -p tsconfig.json",
+    "test:unit": "node --test tests/unit/*.test.js",
+    "test:e2e": "playwright test",
+    "check": "npm run check:js && npm run check:types && npm run test:unit && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^22.20.8",
+    "typescript": "7.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
