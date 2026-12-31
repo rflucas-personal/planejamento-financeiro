@@ -11,7 +11,7 @@ Mapa curto para agentes. Leia os documentos linkados conforme a tarefa; não dup
 - **Trunk-based:** commits pequenos e diretos na `main`, sem branches de longa duração e sem PR. Antes de cada commit rode `npm run check`. Nunca deixe a `main` quebrada; se o pipeline falhar, a correção é a próxima prioridade.
 - **Pipeline:** `.github/workflows/pipeline.yml` verifica e só então publica `app/` no GitHub Pages.
 - **Interface:** toda tela precisa funcionar em 390×844 e 1280×800, sem rolagem horizontal, com foco visível, rótulos, alvos de toque de 44 px e `prefers-reduced-motion`.
-- **Golden rules:** compras parceladas não são lançamentos manuais em cada mês; recebível não é receita; aporte não é despesa; alocação virtual não movimenta dinheiro real; orçamento é teto total da categoria (recorrentes ocupam o teto, não somam por cima).
+- **Golden rules:** compras parceladas não são lançamentos manuais em cada mês; recebível não é receita; aporte não é despesa; alocação virtual não movimenta dinheiro real; compensação virtual não é resgate nem aporte e não é revertida automaticamente; orçamento é teto total da categoria (recorrentes ocupam o teto, não somam por cima).
 
 ## Por tarefa, leia
 

@@ -9,7 +9,7 @@ Leia `docs/dominio.md` (vocabulário, regras e invariantes) e os testes em `test
 
 ## Contrato do núcleo
 
-- Arquivos em `app/js/core/`: `money.js`, `month.js`, `model.js`, `planning.js`, `wealth.js`, `selectors.js`, `import.js`, `backup.js`, `demo.js`. Sem DOM, sem IndexedDB, sem relógio, sem rede.
+- Arquivos em `app/js/core/`: `money.js`, `month.js`, `model.js`, `plan.js`, `planning.js`, `occurrences.js`, `allocations.js`, `wealth.js`, `selectors.js`, `import.js`, `backup.js`, `demo.js`. Sem DOM, sem IndexedDB, sem relógio, sem rede.
 - Comandos recebem `(state, params, ctx)` com `ctx = { newId(prefix), now() }`; clonam o estado, validam entradas e lançam `Error` com mensagem em português exibível ao usuário. Nunca mutam a entrada.
 - `selectors.js` só calcula visões derivadas (mês, categorias, faturas, próximos meses, metas, posições); não grava.
 - Dinheiro é sempre inteiro em centavos (`amountCents`). Use `allocateProportional` (maior resto) para rateios; a soma das partes é sempre igual ao total.
@@ -22,7 +22,9 @@ Leia `docs/dominio.md` (vocabulário, regras e invariantes) e os testes em `test
 - **Parcelas**: `n` vence em `addMonths(primeiraFatura, n - 1)`; só é prevista a partir de `forecastFromMonth`; se há lançamento real vinculado `{purchaseId, number}`, a previsão some. Compra importada com `n/total` retrocede `primeiraFatura` para `mêsDaFatura - (n - 1)`.
 - **Recorrente**: vale de `startMonth` a `endMonth`, se ativo; se há lançamento real com `recurringId` no mês, a previsão some.
 - **Reembolsável**: só em lançamento real positivo, exige devedor, não usa reserva, fica fora do orçamento/sobra/receita e gera exatamente um recebível com baixa integral. Recebível quitado não é receita; baixa de recebível não altera receita nem orçamento.
-- **Reserva/aporte**: aporte exige soma das alocações igual ao valor e não é despesa; meta limita aporte planejado (`efetivo = min(planejado, max(meta - saldo, 0))`); meta atingida não retira excedente.
+- **Reserva/aporte**: aporte exige soma das alocações igual ao valor e não é despesa; o teto (`capCents`) limita o aporte planejado (`efetivo = min(planejado, max(capCents - saldo, 0))`); `targetCents` é só progresso e meta atingida não retira excedente.
+- **Sobra e transbordo**: o objetivo `leftover` recebe a sobra realizada até o teto; o transbordo também respeita o espaço do objetivo de destino e o excedente fica no caixa (`pendingOverflowBlockedCents` / `blockedOverflowCents`).
+- **Compensação virtual**: `planMonthStrategy` casa resgates pendentes com aportes pendentes por realocação dentro do mesmo investimento e grava evento `netting`; abate só a pendência do mesmo tipo no destino (`nettedInPlanCents`, `nettedInOverflowCents`); é neutro em caixa, não altera o saldo do investimento e não entra em transferências; `onlyNetting` aplica só as realocações; compensação aplicada não é revertida — o excesso aparece em `nettedOverCents`.
 - **Atualizar saldo**: distribui o novo saldo entre fatias existentes na proporção do saldo anterior; delta é rendimento (`valuation`), inclusive negativo. Saldo anterior zero → tudo não alocado.
 - **Realocação**: só muda rótulos entre fatias; não altera saldo real nem ultrapassa o saldo do ativo.
 - **Resgate**: retira de uma fatia específica e reduz o saldo do ativo; não é despesa.
@@ -37,6 +39,9 @@ Leia `docs/dominio.md` (vocabulário, regras e invariantes) e os testes em `test
 4. Parcela prevista e lançamento real vinculado nunca aparecem juntos.
 5. Aporte não altera orçamento nem sobra; recebível quitado não altera receita.
 6. Soma das partes de um rateio proporcional = total.
+7. Compensação virtual não altera o saldo do investimento; a soma das posições do investimento é preservada.
+8. Transbordo e compensação nunca ultrapassam o teto do objetivo de destino; o excedente fica no caixa do mês.
+9. Compensação abate só a pendência do mesmo tipo (planejado, sobra ou transbordo) no objetivo de destino.
 
 ## Fluxo
 

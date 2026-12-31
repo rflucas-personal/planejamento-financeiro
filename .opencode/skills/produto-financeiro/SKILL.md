@@ -26,6 +26,8 @@ Leia `PRODUCT.md` e `docs/dominio.md` antes de decidir. O produto substitui uma 
 - Recebível não é receita.
 - Aporte não é despesa.
 - Alocação virtual não movimenta dinheiro real.
+- Compensação virtual não é resgate nem aporte: move só a alocação dentro do mesmo investimento e não entra nos totais reais do mês.
+- Compensação aplicada não é revertida automaticamente; quando o mês muda, o excesso é sinalizado.
 - Orçamento é teto total da categoria: recorrentes e parcelas previstas ocupam o teto.
 - Cartão pertence ao mês de vencimento da fatura; débito/PIX/dinheiro pertencem ao mês da data.
 

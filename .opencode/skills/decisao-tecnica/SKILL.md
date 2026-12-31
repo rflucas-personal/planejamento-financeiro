@@ -41,7 +41,7 @@ Atualize o índice em `docs/decisoes/README.md`.
 - **Sem framework, sem build, sem dependência de runtime**: apenas HTML, CSS e ES Modules servidos como estão. Ferramentas de desenvolvimento ficam em `devDependencies`.
 - **Sem rede em execução**: CSP em `app/index.html` com `default-src 'self'` e `connect-src 'none'`; fontes e ícones locais em `app/assets/`. Não adicione `fetch`/XHR/WebSocket/telemetria.
 - **Privacidade**: nenhum dado financeiro real em código, testes, issues, commits, prints ou fixtures; backups `.pfbk`, `.csv`, `.pdf`, `.xlsx` são ignorados pelo `.gitignore`.
-- **Dados do documento**: `schemaVersion: 1`, validado por `validateStateDoc` ao carregar e ao restaurar backup. Mudança de schema exige migração testada e ADR.
+- **Dados do documento**: `schemaVersion: 2`, validado por `validateStateDoc` ao carregar e ao restaurar backup (documentos v1 são migrados). Mudança de schema exige migração testada e ADR.
 - **Backup**: AES-256-GCM + PBKDF2-HMAC-SHA-256 (310.000 iterações, salt 16 bytes, IV 12 bytes). A senha nunca é armazenada; alterar parâmetros criptográficos exige ADR e teste.
 - **Multi-aba**: `meta.revision` incrementa a cada gravação; `BroadcastChannel('planejamento-financeiro')` avisa outras abas, que avisam o usuário e recarregam sob demanda. Última gravação vence; não tente merge automático.
 

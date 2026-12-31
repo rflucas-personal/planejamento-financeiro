@@ -21,9 +21,9 @@ Leia `DESIGN.md` (direção, tokens, componentes, acessibilidade) antes de alter
 
 - **Desktop ≥ 1024 px**: barra lateral fixa de 232 px (marca, navegação, rodapé de privacidade), conteúdo com largura máxima de 1320 px, respiro de 28–32 px. Sem barra inferior.
 - **Mobile**: cabeçalho compacto com marca e navegação inferior fixa com seis destinos (`Mês`, `Lançar`, `Importar`, `Futuro`, `Reservas`, `Ajustes`), 16 px de margem lateral e `padding-bottom` para não cobrir conteúdo. Sem sidebar.
-- **Telas**: `month.js`, `entries.js`, `import.js`, `commitments.js`, `wealth.js`, `settings.js`. Cada tela devolve string HTML e delega eventos por `data-action`/`data-*` para `app.js`; não grave estado direto na UI.
+- **Telas**: `month.js`, `entries.js`, `import.js`, `commitments.js`, `wealth.js`, `settings.js`; diálogos em `forms.js`, edição inline em `inline-entry.js` e helpers em `components.js`. Cada tela devolve string HTML e delega eventos por `data-action`/`data-*` para `app.js`; não grave estado direto na UI.
 - **Tabelas**: use `.responsive-table` com `data-label` em cada `<td>`; no desktop viram tabela densa (cabeçalho em caixa alta pequena, linhas de 44 px), no mobile viram cartões com rótulo via `::before`.
-- **Chips**: só para estado (Reembolsável, Recebido, Meta atingida, Reserva, Estimado, Duplicado), sempre com texto.
+- **Chips**: só para estado (Automático, Reembolsável, Recebido, Meta atingida, Teto atingido, Reserva, Duplicado, Pausada, Falta, Erro), sempre com texto.
 - **Diálogos**: abra via `app.openDialog({ title, description, body, submitLabel, cancelLabel, danger, onMount, onAction, onSubmit })`. `onSubmit` recebe `FormData` e retorna `'keep'` para manter aberto após erro; erros do núcleo viram texto em `#dialog-error`. Não use validação nativa `checkValidity()` para campos condicionais ocultos; valide no handler e mostre erro no diálogo. Campos condicionais usam wrappers `[data-field="..."]` com `hidden` (CSS tem `[hidden]{display:none!important}`).
 - **Toast**: canto inferior, `aria-live="polite"`, some em 4 s; erros em 7 s.
 
