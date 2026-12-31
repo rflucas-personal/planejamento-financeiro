@@ -193,6 +193,8 @@ export function computeMonth(state, month) {
     nonDestinationContributionsCents: allocations.nonDestinationContributionsCents,
     withdrawalsMadeCents: allocations.withdrawalsMadeCents,
     nettedCents: allocations.nettedCents,
+    nettedToDestinationCents: allocations.nettedToDestinationCents,
+    blockedOverflowCents: allocations.blockedOverflowCents,
     planSourceMonth: resolved.sourceMonth,
     planInherited: resolved.inherited,
     entries,

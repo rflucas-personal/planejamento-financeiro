@@ -43,8 +43,8 @@ Este documento define o vocabulário e as regras que o núcleo puro (`app/js/cor
 - **Editou, virou base:** a primeira edição de receitas, orçamentos ou aportes em um mês materializa uma cópia completa do plano herdado em `plans[mês]` e aplica a alteração; os meses anteriores não mudam e os seguintes passam a herdar esse novo plano. Zerar um valor herdado também conta como edição e é propagado para os seguintes. Definir zero em um mês sem plano anterior e sem valor herdado não cria plano próprio.
 - O seletor do mês informa a origem (`planSourceMonth`) e se o plano é herdado (`planInherited`).
 - **Sobra planejada** = receitas planejadas − soma dos orçamentos − aportes planejados efetivos.
-- **Sobra realizada** = receita recebida + resgates disponíveis + resgates pendentes − gastos domésticos pagos pelo salário − aportes não-destino confirmados/pendentes. Não desconta Emergência/transbordo (destino da sobra) nem reembolsáveis.
-- Um aporte planejado é limitado ao que falta para a meta: `efetivo = min(planejado, max(meta − saldoAtual, 0))`. Se o objetivo não tem meta (`targetCents = 0`), o valor planejado vale inteiro. Ao atingir a meta, o aporte deixa de consumir a sobra e não há retirada automática de excedente.
+- **Sobra realizada** = receita recebida + resgates disponíveis + resgates pendentes − gastos domésticos pagos pelo salário − aportes não-destino confirmados/pendentes. Não desconta Emergência/transbordo (destino da sobra) nem reembolsáveis. Resgates compensados virtualmente para a sobra ou para o transbordo continuam contando como sobra gerada (`nettedToDestinationCents`): a compensação não movimenta caixa, então aplicar a estratégia não pode encolher a sobra realizada.
+- Um aporte planejado é limitado ao espaço até o teto: `efetivo = min(planejado, max(capCents − saldoAtual, 0))`. Sem teto (`capCents = 0`), o valor planejado vale inteiro. `targetCents` é meta de progresso: atingi-la não interrompe aportes nem retira excedente.
 - **Consumo do orçamento** de uma categoria no mês = soma da parte financiada pelo salário dos lançamentos reais domésticos (incluindo estornos negativos). A parte paga por reserva não consome orçamento.
 - **Gasto total na categoria** = parte do salário + parte da reserva. Serve para leitura, não para o teto mensal.
 - **Automático de uma categoria** = soma das ocorrências automáticas de parcelas e recorrências naquele mês. Já está incluído no realizado e no consumo do orçamento; a coluna "Automático" apenas detalha essa parte.
@@ -86,6 +86,7 @@ Cada objetivo tem `mode`:
 - `fixed` / `manual`: recebe aporte planejado do mês (`plans[mes].contributions[goalId]`), limitado ao `capCents` quando houver; `targetCents` é meta de progresso e não interrompe aportes quando `capCents = 0`.
 - `categories`: o plano mensal é a soma dos orçamentos das categorias com `category.goalId = goal.id`. O gasto real líquido nessas categorias é comparado ao plano: `planejado − gasto` positivo vira aporte (limitado ao espaço até `capCents`); negativo vira resgate até o saldo do objetivo; o que exceder o saldo fica descoberto e é pago pelo salário, sem tocar outras reservas.
 - `leftover`: recebe a sobra do mês (`receita recebida + resgates disponíveis − gastos domésticos pagos pelo salário − aportes não-destino confirmados/pendentes`), limitada ao `capCents`; o excedente vai para `overflowGoalId` quando definido. O objetivo `leftover` não usa `plans.contributions`.
+- O transbordo também respeita o espaço do objetivo de destino (`capCents − saldo − aporte planejado pendente − transbordo já atribuído`). O que não cabe fica no caixa do mês (`pendingOverflowBlockedCents` na linha e `blockedOverflowCents` no total) em vez de estourar o teto na hora de confirmar.
 
 Regras específicas do fluxo planejado:
 
@@ -111,6 +112,7 @@ Regras específicas do fluxo planejado:
 - A compensação prioriza os maiores valores pendentes e respeita: valor do resgate pendente, valor do aporte pendente, posição do objetivo de origem no investimento e espaço até o teto do objetivo de destino. Um objetivo nunca compensa consigo mesmo.
 - Cada compensação move a posição virtual dentro do mesmo investimento (`origem → destino`) e registra um evento `netting` com investimento, origem, destino, valor e tipo do aporte (`plan`, `emergency` ou `overflow`). O saldo real do investimento não muda.
 - Para `computeAllocations`, o `netting` conta como confirmado para origem e destino e abate as pendências correspondentes, mas é neutro em caixa: não entra em `contributionsMadeCents`, `withdrawalsMadeCents`, `withdrawalsAvailableCents` nem nos totais de destino; não é despesa, receita nem transferência real.
+- A compensação abate apenas a pendência do mesmo tipo no destino: `netting` de `overflow` não quita o aporte planejado (`plan`) do mesmo objetivo (`nettedInPlanCents` e `nettedInOverflowCents` são separados).
 - O que sobrar de aportes continua sendo aporte real no investimento de destino escolhido; o que sobrar de resgates continua sendo resgate real das posições de origem. `applyMonthStrategy` aplica compensações e movimentos reais restantes em uma única gravação de estado, validando teto, posição e investimento de destino.
 - A compensação não calcula IOF nem impostos; apenas evita resgatar e aportar dinheiro real quando a origem e o destino podem ser compensados no mesmo investimento.
 
@@ -144,3 +146,5 @@ Regras específicas do fluxo planejado:
 5. Aporte não altera orçamento nem sobra; recebível quitado não altera receita.
 6. Soma das partes de um rateio proporcional = total rateado.
 7. Compensação virtual não altera o saldo do investimento; soma das posições do investimento é preservada.
+8. Transbordo e compensação nunca ultrapassam o teto do objetivo de destino; o excedente fica no caixa do mês.
+9. Compensação abate só a pendência do mesmo tipo (planejado, sobra ou transbordo) no objetivo de destino.

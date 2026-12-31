@@ -46,14 +46,24 @@ function eventsForMonth(state, month) {
 function contributionMap(state, month) {
   const byGoal = new Map();
   const nettedTo = new Map();
+  const nettedToKind = new Map();
+  const goalsById = new Map(state.goals.map((goal) => [goal.id, goal]));
   let total = 0;
   let nettedTotal = 0;
+  let nettedToDestination = 0;
   const destination = { emergency: 0, overflow: 0, other: 0 };
   for (const event of eventsForMonth(state, month)) {
     if (event.type === 'netting') {
       const amount = event.amountCents || 0;
       if (!event.toGoalId || !event.fromGoalId) continue;
       nettedTo.set(event.toGoalId, (nettedTo.get(event.toGoalId) || 0) + amount);
+      const kind = event.allocationKind === 'emergency' || event.allocationKind === 'overflow'
+        ? event.allocationKind
+        : 'plan';
+      const key = `${event.toGoalId}|${kind}`;
+      nettedToKind.set(key, (nettedToKind.get(key) || 0) + amount);
+      const target = goalsById.get(event.toGoalId);
+      if (kind !== 'plan' || (target && target.mode === 'leftover')) nettedToDestination += amount;
       nettedTotal += amount;
       continue;
     }
@@ -73,7 +83,7 @@ function contributionMap(state, month) {
       }
     }
   }
-  return { byGoal, nettedTo, total, nettedTotal, destination };
+  return { byGoal, nettedTo, nettedToKind, total, nettedTotal, nettedToDestination, destination };
 }
 
 function withdrawalMap(state, month) {
@@ -128,6 +138,10 @@ export function computeAllocations(state, month) {
       : 0;
     const confirmedContributionCents = contrib.byGoal.get(goal.id) || 0;
     const nettedInCents = contrib.nettedTo.get(goal.id) || 0;
+    // A compensação só abate a pendência do mesmo tipo: transbordo compensado
+    // não quita o aporte planejado do mesmo objetivo.
+    const nettedInPlanCents = contrib.nettedToKind.get(`${goal.id}|plan`) || 0;
+    const nettedInOverflowCents = contrib.nettedToKind.get(`${goal.id}|overflow`) || 0;
     const confirmedWithdrawalCents = withdraw.byGoal.get(goal.id) || 0;
     const nettedOutCents = withdraw.nettedFrom.get(goal.id) || 0;
     const roomCents = capCents > 0 ? Math.max(capCents - balanceCents, 0) : null;
@@ -149,7 +163,7 @@ export function computeAllocations(state, month) {
       const net = plannedBudgetCents - actualSpentCents;
       rawContributionCents = Math.max(net, 0);
       rawWithdrawalCents = Math.max(-net, 0);
-      const remainingContribution = Math.max(rawContributionCents - confirmedContributionCents - nettedInCents, 0);
+      const remainingContribution = Math.max(rawContributionCents - confirmedContributionCents - nettedInPlanCents, 0);
       pendingContributionCents = roomCents === null ? remainingContribution : Math.min(remainingContribution, roomCents);
       const remainingWithdrawal = Math.max(rawWithdrawalCents - confirmedWithdrawalCents - nettedOutCents, 0);
       pendingWithdrawalCents = Math.min(remainingWithdrawal, balanceCents);
@@ -157,7 +171,7 @@ export function computeAllocations(state, month) {
       plannedContributionCents = 0;
     } else if (mode === 'fixed' || mode === 'manual') {
       rawContributionCents = plannedFixedEffective;
-      pendingContributionCents = Math.max(plannedFixedEffective - confirmedContributionCents - nettedInCents, 0);
+      pendingContributionCents = Math.max(plannedFixedEffective - confirmedContributionCents - nettedInPlanCents, 0);
     }
 
     return {
@@ -179,11 +193,14 @@ export function computeAllocations(state, month) {
       rawWithdrawalCents,
       confirmedContributionCents,
       nettedInCents,
+      nettedInPlanCents,
+      nettedInOverflowCents,
       confirmedWithdrawalCents,
       nettedOutCents,
       pendingContributionCents,
       pendingWithdrawalCents,
       pendingOverflowContributionCents: 0,
+      pendingOverflowBlockedCents: 0,
       uncoveredCents,
       reached: targetCents > 0 && balanceCents >= targetCents,
       capReached: capCents > 0 && balanceCents >= capCents,
@@ -203,6 +220,7 @@ export function computeAllocations(state, month) {
   let faltaCents = Math.max(-projectedCashCents, 0);
   let pendingEmergencyCents = 0;
   let pendingOverflowCents = 0;
+  let blockedOverflowCents = 0;
 
   for (const row of rows.filter((item) => item.mode === 'leftover')) {
     const room = row.capCents > 0 ? Math.max(row.capCents - row.balanceCents, 0) : null;
@@ -212,12 +230,21 @@ export function computeAllocations(state, month) {
     pendingEmergencyCents += pending;
     projectedCashCents -= pending;
     if (projectedCashCents > 0 && row.overflowGoalId) {
-      const overflow = projectedCashCents;
       const target = rows.find((item) => item.id === row.overflowGoalId);
       if (target) {
-        target.pendingOverflowContributionCents = (target.pendingOverflowContributionCents || 0) + overflow;
-        pendingOverflowCents += overflow;
-        projectedCashCents = 0;
+        const already = target.pendingOverflowContributionCents || 0;
+        // O transbordo respeita o espaço do objetivo de destino: o que não cabe
+        // fica no caixa do mês em vez de estourar o teto na hora de aplicar.
+        const targetRoom = target.capCents > 0
+          ? Math.max(target.capCents - target.balanceCents - target.pendingContributionCents - already, 0)
+          : Infinity;
+        const applied = Math.min(projectedCashCents, targetRoom);
+        const blocked = projectedCashCents - applied;
+        target.pendingOverflowContributionCents = already + applied;
+        target.pendingOverflowBlockedCents = (target.pendingOverflowBlockedCents || 0) + blocked;
+        pendingOverflowCents += applied;
+        blockedOverflowCents += blocked;
+        projectedCashCents -= applied;
       }
     }
   }
@@ -227,7 +254,10 @@ export function computeAllocations(state, month) {
     + pendingWithdrawalTotalCents
     - salarySpentCents
     - contrib.destination.other
-    - nonLeftoverPendingContribCents;
+    - nonLeftoverPendingContribCents
+    // Resgates compensados para a sobra/transbordo continuam sendo sobra gerada:
+    // a compensação não movimenta caixa, então não pode encolher a sobra realizada.
+    + contrib.nettedToDestination;
   const destinationConfirmedCents = contrib.destination.emergency + contrib.destination.overflow;
   const plannedFixedTotalCents = rows
     .filter((row) => row.mode === 'fixed' || row.mode === 'manual')
@@ -243,6 +273,7 @@ export function computeAllocations(state, month) {
     withdrawalsMadeCents: withdraw.total,
     withdrawalsAvailableCents: withdraw.availableToCash,
     nettedCents: contrib.nettedTotal,
+    nettedToDestinationCents: contrib.nettedToDestination,
     salarySpentTotalCents: salarySpentCents,
     realizedLeftoverGeneratedCents,
     unallocatedCashCents: unallocatedCashBeforePendingCents,
@@ -250,6 +281,7 @@ export function computeAllocations(state, month) {
     faltaCents,
     pendingEmergencyCents,
     pendingOverflowCents,
+    blockedOverflowCents,
     plannedFixedTotalCents,
   };
 }

@@ -201,6 +201,20 @@ test('receita recebida insuficiente mostra falta, zera Emergência e mantém apo
   assert.equal(m.unallocatedCashCents, 20000);
 });
 
+test('transbordo respeita o teto do objetivo de destino e o excedente fica no caixa', () => {
+  let { s, ctx, futura, emergencia } = setupWorkflow();
+  s = updateGoal(s, { id: futura, name: 'Futura Casa', mode: 'fixed', capCents: 5000, targetCents: 50000 }, ctx);
+  s = addReceivedIncome(s, { date: '2027-01-05', description: 'Salário', amountCents: 200000 }, ctx);
+
+  const m = computeMonth(s, '2027-01');
+  assert.equal(m.goalRows.find((r) => r.id === emergencia).pendingContributionCents, 50000);
+  const row = m.goalRows.find((r) => r.id === futura);
+  assert.equal(row.pendingOverflowContributionCents, 5000);
+  assert.equal(row.pendingOverflowBlockedCents, 145000);
+  assert.equal(m.pendingOverflowCents, 5000);
+  assert.equal(m.blockedOverflowCents, 145000);
+});
+
 test('migração v1 -> v2 completa schema, objetivo legado e categorias', () => {
   let { s, ctx } = setupWorkflow();
   s = addGoal(s, { name: 'Legado', targetCents: 100000 }, ctx);

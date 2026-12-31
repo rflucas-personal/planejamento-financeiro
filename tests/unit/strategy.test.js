@@ -248,3 +248,115 @@ test('sem pendências ou com apenas um lado não há compensação e aplicar sem
   assert.equal(goalBalance(next, only.apos), 10000);
   assert.equal(next.events.some((e) => e.type === 'netting'), false);
 });
+
+function withOverflowGoals(s, ctx, { emergenciaCapCents = 10000, futuraCapCents = 0 } = {}) {
+  let next = addGoal(s, { name: 'Reserva de Emergência', mode: 'leftover', capCents: emergenciaCapCents, targetCents: 0 }, ctx);
+  const emergencia = next.goals.find((g) => g.name === 'Reserva de Emergência').id;
+  next = addGoal(next, { name: 'Futura Casa', mode: 'fixed', capCents: futuraCapCents, targetCents: 0 }, ctx);
+  const futura = next.goals.find((g) => g.name === 'Futura Casa').id;
+  next = updateGoal(next, {
+    id: emergencia,
+    name: 'Reserva de Emergência',
+    mode: 'leftover',
+    capCents: emergenciaCapCents,
+    targetCents: 0,
+    overflowGoalId: futura,
+  }, ctx);
+  return { s: next, emergencia, futura };
+}
+
+test('estratégia com transbordo no teto aplica sem erro e deixa o excedente no caixa', () => {
+  const { s: base, ctx, cg, asset } = setupBase();
+  const overflow = withOverflowGoals(base, ctx, { emergenciaCapCents: 10000, futuraCapCents: 5000 });
+  const { emergencia, futura } = overflow;
+  let s = withCapitalDeGiroPosition(overflow.s, ctx, cg, asset, 50000);
+  s = planWithExcess(s, ctx, { cg, asset });
+
+  const before = computeMonth(s, '2027-01');
+  assert.equal(before.goalRows.find((r) => r.id === emergencia).pendingContributionCents, 10000);
+  assert.equal(before.goalRows.find((r) => r.id === futura).pendingOverflowContributionCents, 5000);
+  assert.equal(before.goalRows.find((r) => r.id === futura).pendingOverflowBlockedCents, 135000);
+  assert.equal(before.blockedOverflowCents, 135000);
+
+  const strategy = planMonthStrategy(s, '2027-01');
+  assert.deepEqual(
+    strategy.moves.map((move) => ({ from: move.fromGoalName, to: move.toGoalName, amountCents: move.amountCents })),
+    [{ from: 'Capital de Giro', to: 'Reserva de Emergência', amountCents: 10000 }],
+  );
+  assert.deepEqual(
+    strategy.residualContributions.map((item) => ({ goal: item.goalName, kind: item.allocationKind, amountCents: item.amountCents })),
+    [{ goal: 'Futura Casa', kind: 'overflow', amountCents: 5000 }],
+  );
+
+  const next = applyMonthStrategy(s, { month: '2027-01', assetId: asset }, ctx);
+  assert.equal(next.assets[0].balanceCents, 55000);
+  assert.equal(goalBalance(next, cg), 40000);
+  assert.equal(goalBalance(next, emergencia), 10000);
+  assert.equal(goalBalance(next, futura), 5000);
+
+  const after = computeMonth(next, '2027-01');
+  assert.equal(after.goalRows.find((r) => r.id === futura).pendingOverflowContributionCents, 0);
+  assert.equal(after.goalRows.find((r) => r.id === futura).pendingOverflowBlockedCents, 135000);
+  assert.equal(after.blockedOverflowCents, 135000);
+});
+
+test('sobra realizada não muda quando a compensação vai para a Emergência', () => {
+  const { s: base, ctx, cg, asset } = setupBase();
+  const overflow = withOverflowGoals(base, ctx, { emergenciaCapCents: 200000, futuraCapCents: 0 });
+  let s = withCapitalDeGiroPosition(overflow.s, ctx, cg, asset, 50000);
+  s = planWithExcess(s, ctx, { cg, asset });
+
+  const before = computeMonth(s, '2027-01');
+  assert.equal(before.realizedLeftoverCents, 150000);
+  assert.equal(before.pendingEmergencyCents, 150000);
+
+  const next = applyMonthStrategy(s, { month: '2027-01', assetId: asset }, ctx);
+  const after = computeMonth(next, '2027-01');
+  assert.equal(after.nettedToDestinationCents, 10000);
+  assert.equal(after.realizedLeftoverCents, before.realizedLeftoverCents);
+  assert.equal(after.pendingEmergencyCents, 0);
+  assert.equal(goalBalance(next, overflow.emergencia), 150000);
+});
+
+test('compensação de transbordo não abate o aporte planejado do mesmo objetivo', () => {
+  const { s: base, ctx, cg, asset } = setupBase();
+  const overflow = withOverflowGoals(base, ctx, { emergenciaCapCents: 10000, futuraCapCents: 0 });
+  const { emergencia, futura } = overflow;
+  let s = withCapitalDeGiroPosition(overflow.s, ctx, cg, asset, 50000);
+  // Emergência já cheia: toda a sobra do mês transborda para Futura Casa.
+  s = contribute(s, { assetId: asset, date: '2026-12-21', allocations: [{ goalId: emergencia, amountCents: 10000 }] }, ctx);
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-mercado', amountCents: 30000 }, ctx);
+  s = setBudget(s, { month: '2027-01', categoryId: 'cat-lazer', amountCents: 20000 }, ctx);
+  s = addReceivedIncome(s, { date: '2027-01-05', description: 'Salário recebido', amountCents: 80000 }, ctx);
+  // Gasto de 70.000 contra orçamento de 50.000: excesso de 20.000 no CG.
+  s = addEntry(s, { date: '2027-01-10', description: 'Mercado', amountCents: 40000, method: 'pix', categoryId: 'cat-mercado' }, ctx);
+  s = addEntry(s, { date: '2027-01-11', description: 'Lazer', amountCents: 30000, method: 'pix', categoryId: 'cat-lazer' }, ctx);
+  s = setContribution(s, { month: '2027-01', goalId: futura, amountCents: 10000 }, ctx);
+
+  const before = computeMonth(s, '2027-01');
+  assert.equal(before.goalRows.find((r) => r.id === emergencia).pendingContributionCents, 0);
+  assert.equal(before.goalRows.find((r) => r.id === futura).pendingContributionCents, 10000);
+  assert.equal(before.goalRows.find((r) => r.id === futura).pendingOverflowContributionCents, 20000);
+
+  const strategy = planMonthStrategy(s, '2027-01');
+  assert.deepEqual(
+    strategy.moves.map((move) => ({ to: move.toGoalName, kind: move.allocationKind, amountCents: move.amountCents })),
+    [{ to: 'Futura Casa', kind: 'overflow', amountCents: 20000 }],
+  );
+  assert.deepEqual(
+    strategy.residualContributions.map((item) => ({ goal: item.goalName, kind: item.allocationKind, amountCents: item.amountCents })),
+    [{ goal: 'Futura Casa', kind: 'plan', amountCents: 10000 }],
+  );
+
+  const applied = applyMonthStrategy(s, { month: '2027-01', assetId: asset }, ctx);
+  // O plano de Futura Casa sobe depois da compensação: o transbordo compensado
+  // não pode ter abatido o aporte planejado daquele objetivo.
+  const next = setContribution(applied, { month: '2027-01', goalId: futura, amountCents: 30000 }, ctx);
+  const after = computeMonth(next, '2027-01');
+  const row = after.goalRows.find((r) => r.id === futura);
+  assert.equal(row.nettedInPlanCents, 0);
+  assert.equal(row.nettedInOverflowCents, 20000);
+  assert.equal(row.pendingContributionCents, 20000);
+  assert.equal(row.pendingOverflowContributionCents, 0);
+  assert.equal(after.faltaCents, 20000);
+});
