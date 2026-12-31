@@ -108,6 +108,7 @@ function allocationsTable(goalRows, m) {
     if (row.pendingWithdrawalCents > 0) pending.push(`Resgate ${formatBRL(row.pendingWithdrawalCents)}`);
     if (row.nettedInCents > 0) pending.push(`Compensado ${formatBRL(row.nettedInCents)}`);
     if (row.nettedOutCents > 0) pending.push(`Compensado ${formatBRL(row.nettedOutCents)}`);
+    if (row.nettedOverCents > 0) pending.push(`Acima do mês ${formatBRL(row.nettedOverCents)}`);
     if (row.uncoveredCents > 0) pending.push(`Descoberto ${formatBRL(row.uncoveredCents)}`);
     const pendingCell = pending.length
       ? pending.map((item) => `<span class="cell-note-line">${esc(item)}</span>`).join('')
@@ -141,7 +142,7 @@ function allocationsTable(goalRows, m) {
         <tbody>${rows}</tbody>
       </table>
     </div>
-    <p class="table-note">Aportes são transferências: entram no fluxo de caixa, mas não são despesa nem receita. ${m.nettedCents > 0 ? `Compensado neste mês: ${esc(formatBRL(m.nettedCents))} em realocações virtuais, sem resgate nem aporte real. ` : ''}${m.faltaCents > 0 ? `Receita recebida insuficiente: falta ${esc(formatBRL(m.faltaCents))}.` : 'Sobra real após os compromissos segue para Emergência e, depois do teto, para Futura Casa.'}</p>
+    <p class="table-note">Aportes são transferências: entram no fluxo de caixa, mas não são despesa nem receita. ${m.nettedCents > 0 ? `Compensado neste mês: ${esc(formatBRL(m.nettedCents))} em realocações virtuais, sem resgate nem aporte real. ` : ''}${m.nettedOverCents > 0 ? `Compensação acima do que este mês justifica: ${esc(formatBRL(m.nettedOverCents))}. Revise os lançamentos do mês; a compensação não é revertida automaticamente. ` : ''}${m.faltaCents > 0 ? `Receita recebida insuficiente: falta ${esc(formatBRL(m.faltaCents))}.` : 'Sobra real após os compromissos segue para Emergência e, depois do teto, para Futura Casa.'}</p>
   </div>`;
 }
 

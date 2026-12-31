@@ -6,7 +6,7 @@ import {
   addGoal, updateGoal, addAsset, contribute, goalBalance,
 } from '../../app/js/core/wealth.js';
 import {
-  updateCategory, setBudget, setContribution, addIncome, addReceivedIncome, addEntry,
+  updateCategory, setBudget, setContribution, addIncome, addReceivedIncome, addEntry, removeEntry,
 } from '../../app/js/core/planning.js';
 import { computeMonth } from '../../app/js/core/selectors.js';
 import {
@@ -359,4 +359,32 @@ test('compensação de transbordo não abate o aporte planejado do mesmo objetiv
   assert.equal(row.pendingContributionCents, 20000);
   assert.equal(row.pendingOverflowContributionCents, 0);
   assert.equal(after.faltaCents, 20000);
+});
+
+test('compensação acima do que o mês justifica aparece na linha e no total', () => {
+  const { s: base, ctx, cg, apos, asset } = setupBase();
+  let s = withCapitalDeGiroPosition(base, ctx, cg, asset, 50000);
+  s = planWithExcess(s, ctx, { cg, asset });
+  s = setContribution(s, { month: '2027-01', goalId: apos, amountCents: 10000 }, ctx);
+  const applied = applyMonthStrategy(s, { month: '2027-01' }, ctx);
+
+  // O excesso do CG some (lançamento excluído), mas a compensação continua lá.
+  const lazer = applied.entries.find((entry) => entry.description === 'Lazer');
+  const withoutExcess = removeEntry(applied, { id: lazer.id }, ctx);
+  const month = computeMonth(withoutExcess, '2027-01');
+  const cgRow = month.goalRows.find((r) => r.id === cg);
+  assert.equal(cgRow.rawWithdrawalCents, 0);
+  assert.equal(cgRow.nettedOutCents, 10000);
+  assert.equal(cgRow.nettedOverOutCents, 10000);
+  assert.equal(cgRow.nettedOverCents, 10000);
+  assert.equal(cgRow.pendingWithdrawalCents, 0);
+  assert.equal(month.nettedOverCents, 10000);
+
+  // O plano de Aposentadoria cai para 5.000: 5.000 acima do planejado.
+  const reduced = setContribution(withoutExcess, { month: '2027-01', goalId: apos, amountCents: 5000 }, ctx);
+  const after = computeMonth(reduced, '2027-01');
+  const aposRow = after.goalRows.find((r) => r.id === apos);
+  assert.equal(aposRow.nettedOverInCents, 5000);
+  assert.equal(aposRow.pendingContributionCents, 0);
+  assert.equal(after.nettedOverCents, 15000);
 });

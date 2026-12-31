@@ -186,3 +186,92 @@ test('melhor estratégia compensa resgate com aporte e aplica só o aporte real 
   await page.locator('#dialog-cancel').click();
   await expect(page.locator('#app-dialog')).toBeHidden();
 });
+
+test('compensação acima do que o mês justifica aparece na tabela, no diálogo e no histórico', async ({ page }) => {
+  await openApp(page);
+
+  await createGoal(page, { name: 'Capital de Giro', mode: 'categories', cap: '1.000,00' });
+  await createGoal(page, { name: 'Aposentadoria Bia', mode: 'fixed' });
+
+  await gotoRoute(page, 'ajustes');
+  const categoriesCard = page.locator('.manage-card', { hasText: 'Categorias' });
+  for (const categoryName of ['Mercado', 'Lazer']) {
+    await categoriesCard.locator('.manage-row', { hasText: categoryName }).first().getByRole('button', { name: 'Editar' }).click();
+    await page.locator('#category-goal').selectOption({ label: 'Capital de Giro' });
+    await page.locator('#dialog-submit').click();
+    await expect(page.locator('#app-dialog')).toBeHidden();
+    await waitSaved(page);
+  }
+  const categoryIds = await page.evaluate(() => {
+    const cats = window.__planejamento.getState().categories;
+    return Object.fromEntries(cats.map((c) => [c.name, c.id]));
+  });
+
+  await gotoRoute(page, 'reservas');
+  await page.getByRole('button', { name: 'Novo investimento' }).first().click();
+  await page.locator('#asset-name').fill('CDB Exemplo');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+  await page.locator('[data-testid="goal-card"]', { hasText: 'Capital de Giro' }).getByRole('button', { name: 'Aportar' }).click();
+  await page.locator('#contribute-date').fill('2026-07-20');
+  await page.getByLabel('Para Capital de Giro', { exact: true }).fill('700,00');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+
+  await gotoRoute(page, 'mes');
+  await page.getByRole('button', { name: 'Definir orçamentos' }).first().click();
+  await page.locator(`#budget-${categoryIds.Mercado}`).fill('300,00');
+  await page.locator(`#budget-${categoryIds.Lazer}`).fill('200,00');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+  await page.getByRole('button', { name: 'Planejar aportes' }).click();
+  await page.locator('.budget-field', { hasText: 'Aposentadoria Bia' }).locator('input').fill('100,00');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+
+  await addReceivedIncome(page, { date: '2026-08-05', description: 'Salário Exemplo', amount: '1.000,00' });
+  await addExpense(page, { description: 'Supermercado Exemplo', amount: '400,00', date: '2026-08-10', categoryId: categoryIds.Mercado });
+  await addExpense(page, { description: 'Lazer Exemplo', amount: '200,00', date: '2026-08-11', categoryId: categoryIds.Lazer });
+
+  const allocations = page.locator('section[aria-labelledby="allocations-title"]');
+  const goalRow = (name) => allocations.locator('tbody tr', { hasText: name });
+  const pendingCell = (name) => goalRow(name).locator('td[data-label="Pendente"]');
+
+  // Aplica a estratégia: compensa os R$ 100,00 de excesso do CG com o aporte.
+  await allocations.getByRole('button', { name: 'Melhor estratégia' }).click();
+  await expect(page.locator('[data-testid="strategy-moves"]')).toContainText('Capital de Giro → Aposentadoria Bia');
+  await page.locator('#dialog-submit').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await waitSaved(page);
+  await expect(pendingCell('Capital de Giro')).toContainText('Compensado R$ 100,00');
+  await expect(pendingCell('Capital de Giro')).not.toContainText('Acima do mês');
+
+  // O mês muda: o gasto de Lazer cai e o excesso do Capital de Giro deixa de existir.
+  await page.getByRole('button', { name: 'Editar na tabela Lazer Exemplo' }).click();
+  const editRow = page.locator('tr.inline-edit-row');
+  await editRow.locator('[data-inline-field="amount"]').fill('50,00');
+  await editRow.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect(page.locator('tr.inline-edit-row')).toHaveCount(0);
+  await waitSaved(page);
+
+  // Tabela: a linha e a nota avisam que a compensação ficou acima do mês.
+  await expect(pendingCell('Capital de Giro')).toContainText('Acima do mês R$ 100,00');
+  await expect(allocations).toContainText('Compensação acima do que este mês justifica: R$ 100,00');
+
+  // Diálogo: avisa antes de aplicar de novo.
+  await allocations.getByRole('button', { name: 'Melhor estratégia' }).click();
+  await expect(page.locator('[data-testid="strategy-over"]')).toContainText('R$ 100,00 de compensação acima');
+  await expect(page.locator('[data-testid="strategy-over"]')).toContainText('não é revertida automaticamente');
+  await page.locator('#dialog-cancel').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+
+  // Histórico em Reservas sinaliza o mês afetado.
+  await gotoRoute(page, 'reservas');
+  const eventsSection = page.locator('section[aria-labelledby="events-title"]');
+  await expect(eventsSection).toContainText('Compensação virtual em CDB Exemplo');
+  await expect(eventsSection).toContainText('acima do que o mês justifica');
+});

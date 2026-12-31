@@ -20,3 +20,4 @@ Registro curto das decisões que moldam o Planejamento Financeiro. Cada ADR é i
 | [0014](0014-importacao-atualiza-valor-da-recorrencia-no-mes.md) | Importação atualiza o valor da recorrência no mês | aceito |
 | [0015](0015-compensacao-virtual-de-reservas.md) | Compensação virtual entre reservas no mês | aceito |
 | [0016](0016-limites-do-transbordo-e-sobra-com-compensacao.md) | Limites do transbordo e sobra realizada com compensação | aceito |
+| [0017](0017-compensacao-nao-revertida-com-aviso.md) | Compensação não revertida com aviso de excesso | aceito |

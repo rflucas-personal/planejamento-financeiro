@@ -115,6 +115,7 @@ Regras específicas do fluxo planejado:
 - A compensação abate apenas a pendência do mesmo tipo no destino: `netting` de `overflow` não quita o aporte planejado (`plan`) do mesmo objetivo (`nettedInPlanCents` e `nettedInOverflowCents` são separados).
 - O que sobrar de aportes continua sendo aporte real no investimento de destino escolhido; o que sobrar de resgates continua sendo resgate real das posições de origem. `applyMonthStrategy` aplica compensações e movimentos reais restantes em uma única gravação de estado, validando teto, posição e investimento de destino.
 - A compensação não calcula IOF nem impostos; apenas evita resgatar e aportar dinheiro real quando a origem e o destino podem ser compensados no mesmo investimento.
+- A compensação aplicada **não é revertida automaticamente**. Se o mês muda depois (lançamento editado, excluído ou reimportado), `computeAllocations` expõe quanto da compensação ficou acima do que o mês justifica: `nettedOverOutCents` (origem) e `nettedOverInCents` (destino) por linha e `nettedOverCents` no total. Isso não vira pendência nova; a tela Mês, o diálogo da estratégia e o histórico de Reservas mostram o aviso para o usuário revisar o mês.
 
 ## Edição de lançamentos
 

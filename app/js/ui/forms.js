@@ -407,14 +407,18 @@ export function openConfirmMonthDialog(app) {
 
 export function openMonthStrategyDialog(app) {
   const month = app.ui.month;
+  const m = computeMonth(app.state, month);
   const strategy = planMonthStrategy(app.state, month);
   const { moves, residualContributions, residualWithdrawals, totals, hasPending } = strategy;
+  const overAlert = m.nettedOverCents > 0
+    ? `<p class="alert alert-error" role="alert" data-testid="strategy-over">Há ${esc(formatBRL(m.nettedOverCents))} de compensação acima do que este mês justifica. A compensação não é revertida automaticamente: revise os lançamentos do mês antes de aplicar de novo.</p>`
+    : '';
   if (!hasPending) {
     app.openDialog({
       title: `Melhor estratégia de ${monthWithCapital(month)}`,
       cancelLabel: 'Fechar',
       submitLabel: null,
-      body: '<p>Nenhum movimento de reserva pendente neste mês. O que já foi confirmado aparece no realizado.</p>',
+      body: `${overAlert}<p>Nenhum movimento de reserva pendente neste mês. O que já foi confirmado aparece no realizado.</p>`,
     });
     return;
   }
@@ -472,7 +476,7 @@ export function openMonthStrategyDialog(app) {
   const summary = moves.length
     ? `Há ${formatBRL(totals.pendingWithdrawalsCents)} de resgates e ${formatBRL(totals.pendingContributionsCents)} de aportes previstos. É possível compensar ${formatBRL(totals.nettedCents)} sem movimentar dinheiro.`
     : `Há ${formatBRL(totals.pendingContributionsCents)} de aportes e ${formatBRL(totals.pendingWithdrawalsCents)} de resgates previstos neste mês.`;
-  const body = `<div class="strategy-summary" data-testid="strategy-summary">
+  const body = `${overAlert}<div class="strategy-summary" data-testid="strategy-summary">
       <p>${esc(summary)}</p>
       ${moves.length ? `<p class="field-hint">Aporte real restante: <strong>${esc(formatBRL(totals.residualContributionsCents))}</strong> · Resgate real restante: <strong>${esc(formatBRL(totals.residualWithdrawalsCents))}</strong></p>` : ''}
     </div>

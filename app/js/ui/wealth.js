@@ -75,8 +75,15 @@ function eventsList(state) {
   const recent = [...state.events]
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
     .slice(0, 10);
+  const overMonths = new Set();
+  for (const month of new Set(recent.filter((event) => event.type === 'netting' && /^\d{4}-\d{2}$/.test(event.month || '')).map((event) => event.month))) {
+    if (computeMonth(state, month).nettedOverCents > 0) overMonths.add(month);
+  }
   const rows = recent.map((event) => {
     const info = describeEvent(event, state);
+    if (event.type === 'netting' && overMonths.has(event.month)) {
+      info.detail = `${info.detail} · acima do que o mês justifica`;
+    }
     return `<tr>
       <td data-label="Data">${esc(formatDateShort(event.date))}</td>
       <td data-label="Movimentação">

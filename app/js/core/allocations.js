@@ -174,6 +174,12 @@ export function computeAllocations(state, month) {
       pendingContributionCents = Math.max(plannedFixedEffective - confirmedContributionCents - nettedInPlanCents, 0);
     }
 
+    // Compensação que ficou acima do que o mês justifica (o mês mudou depois de
+    // aplicar). Não vira pendência nova: é sinalizada para o usuário revisar.
+    const nettedOverOutCents = Math.max(nettedOutCents - rawWithdrawalCents, 0);
+    const nettedOverInCents = mode === 'leftover' ? 0 : Math.max(nettedInCents - rawContributionCents, 0);
+    const nettedOverCents = nettedOverOutCents + nettedOverInCents;
+
     return {
       id: goal.id,
       name: goal.name,
@@ -197,6 +203,9 @@ export function computeAllocations(state, month) {
       nettedInOverflowCents,
       confirmedWithdrawalCents,
       nettedOutCents,
+      nettedOverOutCents,
+      nettedOverInCents,
+      nettedOverCents,
       pendingContributionCents,
       pendingWithdrawalCents,
       pendingOverflowContributionCents: 0,
@@ -259,6 +268,7 @@ export function computeAllocations(state, month) {
     // a compensação não movimenta caixa, então não pode encolher a sobra realizada.
     + contrib.nettedToDestination;
   const destinationConfirmedCents = contrib.destination.emergency + contrib.destination.overflow;
+  const nettedOverCents = rows.reduce((acc, row) => acc + row.nettedOverCents, 0);
   const plannedFixedTotalCents = rows
     .filter((row) => row.mode === 'fixed' || row.mode === 'manual')
     .reduce((acc, row) => acc + row.plannedContributionCents, 0);
@@ -274,6 +284,7 @@ export function computeAllocations(state, month) {
     withdrawalsAvailableCents: withdraw.availableToCash,
     nettedCents: contrib.nettedTotal,
     nettedToDestinationCents: contrib.nettedToDestination,
+    nettedOverCents,
     salarySpentTotalCents: salarySpentCents,
     realizedLeftoverGeneratedCents,
     unallocatedCashCents: unallocatedCashBeforePendingCents,
