@@ -65,6 +65,7 @@ As fontes são arquivos locais em `app/assets/fonts/`; nenhum carregamento exter
 - **Chips:** apenas para estado (Automático, Reembolsável, Recebido, Meta atingida, Reserva, Duplicado). Cores semânticas com texto. Ocorrências automáticas aparecem nas tabelas com chip “Automático” e ação de excluir ocorrência; não têm edição inline nem botão de lançar.
 - **Diálogos:** título em fonte display, formulário em grade de duas colunas no desktop e uma no mobile, rodapé com Cancelar e ação primária. Erros em texto vermelho acima do rodapé, com `role="alert"`.
 - **Vazio:** explica o próximo passo com até duas ações, sem ilustração decorativa.
+- **Nuvem (Google Drive):** cartão em Ajustes, desligado por padrão, com botão “Conectar Google Drive”. Depois de conectar mostra estado textual (`data-phase`), “Criar cofre na nuvem” ou “Abrir cofre na nuvem”, “Sincronizar agora”, “Histórico na nuvem”, “Desconectar deste dispositivo” e “Apagar dados da nuvem”. Conflito aparece num bloco de alerta com “Usar versão do Google Drive” e “Manter minha versão”; nunca resolve sozinho. Os arquivos no Drive são cifrados; a senha do cofre é pedida em diálogo próprio e nunca é exibida depois.
 - **Toast:** canto inferior, `aria-live="polite"`, some em 4 s; erros em 7 s.
 
 ## Acessibilidade
@@ -73,4 +74,4 @@ WCAG 2.2 AA como referência: contraste mínimo 4,5:1 para texto e 3:1 para comp
 
 ## Conteúdo
 
-Português do Brasil, direto e cordial. “Você” em vez de “nós”. Valores em R$ com duas casas. Meses por extenso (“agosto de 2026”), datas curtas “21 ago”. Verbos claros: “Salvar plano”, “Importar lançamentos”, “Aportar”, “Atualizar saldo”, “Usar reserva”. Sem jargão contábil desnecessário; “competência” só em textos de ajuda.
+Português do Brasil, direto e cordial. “Você” em vez de “nós”. Valores em R$ com duas casas. Meses por extenso (“agosto de 2026”), datas curtas “21 ago”. Verbos claros: “Salvar plano”, “Importar lançamentos”, “Aportar”, “Atualizar saldo”, “Usar reserva”, “Conectar Google Drive”, “Criar cofre na nuvem”, “Sincronizar agora”. Sem jargão contábil desnecessário; “competência” só em textos de ajuda.

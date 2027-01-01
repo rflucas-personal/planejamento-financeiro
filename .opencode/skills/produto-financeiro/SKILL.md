@@ -16,7 +16,7 @@ Leia `PRODUCT.md` e `docs/dominio.md` antes de decidir. O produto substitui uma 
    - **Camadas distintas**: planejado, realizado, previsto e reserva nunca somam sem rótulo.
    - **Uma fonte de verdade por conceito**: categoria ≠ orçamento ≠ reserva ≠ recebível ≠ receita.
    - **Derivar em vez de duplicar**: parcelas futuras, faltantes, totais, rendimento proporcional.
-   - **Privacidade por padrão**: nada sai do navegador; dados reais nunca entram no repositório.
+   - **Privacidade por padrão**: nada sai do navegador sem o usuário conectar a nuvem; dados reais nunca entram no repositório.
    - **Simplicidade operacional**: HTML/CSS/ES Modules, sem framework, sem build, sem dependência de runtime.
 
 ## Golden rules (não violar)
@@ -30,10 +30,12 @@ Leia `PRODUCT.md` e `docs/dominio.md` antes de decidir. O produto substitui uma 
 - Compensação aplicada não é revertida automaticamente; quando o mês muda, o excesso é sinalizado.
 - Orçamento é teto total da categoria: recorrentes e parcelas previstas ocupam o teto.
 - Cartão pertence ao mês de vencimento da fatura; débito/PIX/dinheiro pertencem ao mês da data.
+- Nuvem opcional é cópia cifrada do documento inteiro; conflito entre dispositivos nunca é mesclado nem sobrescrito sem escolha explícita.
+- O Worker de autenticação troca apenas tokens OAuth; nenhum dado financeiro passa por ele.
 
 ## Limites do MVP (não reabrir sem decisão explícita)
 
-Sem backend, login, sincronização em nuvem, saldo bancário, orçamento por pessoa, rateio ou baixa parcial de reembolsável, cálculo automático de rendimento/IR, notificações, multiusuário ou IA no cliente. PDF nativo no navegador não entra: a conversão é feita por agente externo via skills de importação.
+Sem backend de dados próprio, login próprio, saldo bancário, orçamento por pessoa, rateio ou baixa parcial de reembolsável, cálculo automático de rendimento/IR, notificações, multiusuário ou IA no cliente. A nuvem opcional no Google Drive com Worker de autenticação sem dados faz parte do produto (ADRs 0018–0020); outros provedores e merge automático/CRDT ficam fora. PDF nativo no navegador não entra: a conversão é feita por agente externo via skills de importação.
 
 ## Definição de pronto
 

@@ -9,7 +9,7 @@ Leia `docs/dominio.md` (vocabulário, regras e invariantes) e os testes em `test
 
 ## Contrato do núcleo
 
-- Arquivos em `app/js/core/`: `money.js`, `month.js`, `model.js`, `plan.js`, `planning.js`, `occurrences.js`, `allocations.js`, `wealth.js`, `selectors.js`, `import.js`, `backup.js`, `demo.js`. Sem DOM, sem IndexedDB, sem relógio, sem rede.
+- Arquivos em `app/js/core/`: `money.js`, `month.js`, `model.js`, `plan.js`, `planning.js`, `occurrences.js`, `allocations.js`, `wealth.js`, `selectors.js`, `import.js`, `backup.js`, `cloud.js`, `sync.js`, `demo.js`. Sem DOM, sem IndexedDB, sem relógio, sem rede. `cloud.js` e `sync.js` cuidam do cofre cifrado e do planejador de sincronização, não de regras financeiras.
 - Comandos recebem `(state, params, ctx)` com `ctx = { newId(prefix), now() }`; clonam o estado, validam entradas e lançam `Error` com mensagem em português exibível ao usuário. Nunca mutam a entrada.
 - `selectors.js` só calcula visões derivadas (mês, categorias, faturas, próximos meses, metas, posições); não grava.
 - Dinheiro é sempre inteiro em centavos (`amountCents`). Use `allocateProportional` (maior resto) para rateios; a soma das partes é sempre igual ao total.

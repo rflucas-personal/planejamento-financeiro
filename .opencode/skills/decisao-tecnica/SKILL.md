@@ -39,10 +39,11 @@ Atualize o índice em `docs/decisoes/README.md`.
 - **`core/` é puro**: sem DOM, IndexedDB, `Date.now()`, `crypto.randomUUID()`, `fetch` ou relógio. IDs, datas e instantes entram pela borda via `ctx = { newId(prefix), now() }`. Comandos retornam novo estado clonado, sem mutar a entrada.
 - **Dinheiro**: inteiro em centavos; nunca float para somar. Entradas são convertidas uma vez na borda (`parseAmountToCents`).
 - **Sem framework, sem build, sem dependência de runtime**: apenas HTML, CSS e ES Modules servidos como estão. Ferramentas de desenvolvimento ficam em `devDependencies`.
-- **Sem rede em execução**: CSP em `app/index.html` com `default-src 'self'` e `connect-src 'none'`; fontes e ícones locais em `app/assets/`. Não adicione `fetch`/XHR/WebSocket/telemetria.
+- **Sem rede por padrão**: CSP em `app/index.html` com `default-src 'self'`; `connect-src` permite apenas o próprio app, `https://www.googleapis.com` e o Worker de autenticação. A nuvem é opt-in: sem conectar, nenhuma chamada `fetch`/XHR/WebSocket/telemetria pode ocorrer. Fontes e ícones são locais.
 - **Privacidade**: nenhum dado financeiro real em código, testes, issues, commits, prints ou fixtures; backups `.pfbk`, `.csv`, `.pdf`, `.xlsx` são ignorados pelo `.gitignore`.
 - **Dados do documento**: `schemaVersion: 2`, validado por `validateStateDoc` ao carregar e ao restaurar backup (documentos v1 são migrados). Mudança de schema exige migração testada e ADR.
 - **Backup**: AES-256-GCM + PBKDF2-HMAC-SHA-256 (310.000 iterações, salt 16 bytes, IV 12 bytes). A senha nunca é armazenada; alterar parâmetros criptográficos exige ADR e teste.
+- **Nuvem opcional**: regras em `docs/decisoes/0018..0020`. `app/js/core/cloud.js` e `sync.js` são puros; `app/js/cloud/` é a única borda com `fetch` (Worker + Google Drive). O Worker fica em `cloud/auth-worker/`, é sem estado, sem dados financeiros, com `client_secret` apenas em secret do Worker/CI; `GOOGLE_CLIENT_ID`, `ALLOWED_ORIGINS` e `ALLOWED_REDIRECT_URIS` são públicos no `wrangler.toml`. Tokens, chave do cofre e metadados de sync ficam no store `cloud` do IndexedDB (banco versão 2), fora do documento e do `.pfbk`.
 - **Multi-aba**: `meta.revision` incrementa a cada gravação; `BroadcastChannel('planejamento-financeiro')` avisa outras abas, que avisam o usuário e recarregam sob demanda. Última gravação vence; não tente merge automático.
 
 ## Dependências

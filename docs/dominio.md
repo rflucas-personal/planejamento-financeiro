@@ -151,3 +151,7 @@ Regras específicas do fluxo planejado:
 7. Compensação virtual não altera o saldo do investimento; soma das posições do investimento é preservada.
 8. Transbordo e compensação nunca ultrapassam o teto do objetivo de destino; o excedente fica no caixa do mês.
 9. Compensação abate só a pendência do mesmo tipo (planejado, sobra ou transbordo) no objetivo de destino.
+
+## Nuvem (fora do ledger)
+
+A sincronização opcional com o Google Drive não altera nenhuma regra financeira: ela copia o documento inteiro cifrado. Em conflito entre dispositivos, o usuário escolhe uma versão inteira (a outra fica preservada em snapshot local e histórico da nuvem); não existe merge automático de lançamentos. O Worker de autenticação troca apenas tokens OAuth e nunca recebe o documento. Ver ADRs 0018, 0019 e 0020.

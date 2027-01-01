@@ -26,6 +26,7 @@ Leia `DESIGN.md` (direção, tokens, componentes, acessibilidade) antes de alter
 - **Chips**: só para estado (Automático, Reembolsável, Recebido, Meta atingida, Teto atingido, Reserva, Duplicado, Pausada, Falta, Erro), sempre com texto.
 - **Diálogos**: abra via `app.openDialog({ title, description, body, submitLabel, cancelLabel, danger, onMount, onAction, onSubmit })`. `onSubmit` recebe `FormData` e retorna `'keep'` para manter aberto após erro; erros do núcleo viram texto em `#dialog-error`. Não use validação nativa `checkValidity()` para campos condicionais ocultos; valide no handler e mostre erro no diálogo. Campos condicionais usam wrappers `[data-field="..."]` com `hidden` (CSS tem `[hidden]{display:none!important}`).
 - **Toast**: canto inferior, `aria-live="polite"`, some em 4 s; erros em 7 s.
+- **Nuvem (Google Drive)**: em Ajustes, cartão `data-testid="cloud-card"` com estado textual (`cloud-status`, `data-phase`), ações de conectar, criar/abrir cofre (diálogo com senha), sincronizar, histórico (diálogo com lista e restauração), desconectar e apagar dados; conflito é bloco de alerta com escolha explícita entre versão do Drive e local. Nunca exibir senha, token ou conteúdo financeiro decifrado vindo da nuvem sem aplicar/confirmar.
 
 ## Acessibilidade (WCAG 2.2 AA como referência)
 
@@ -37,9 +38,9 @@ Leia `DESIGN.md` (direção, tokens, componentes, acessibilidade) antes de alter
 
 ## Privacidade e restrições técnicas
 
-- CSP restritiva em `app/index.html`: sem script/estilo inline (`style` attributes, `onclick`), sem fonte/ícone/imagem externos, sem `fetch`/XHR. Use `esc()` de `ui/components.js` para todo texto dinâmico antes de interpolar em HTML.
+- CSP restritiva em `app/index.html`: sem script/estilo inline (`style` attributes, `onclick`), sem fonte/ícone/imagem externos; `connect-src` só permite o próprio app, a API do Google Drive e o Worker de autenticação, e o app só chama a rede quando o usuário conecta a nuvem. Use `esc()` de `ui/components.js` para todo texto dinâmico antes de interpolar em HTML.
 - Nada de framework, build ou dependência de runtime. CSS e JS são arquivos estáticos servidos como estão.
-- Cuidado com `sessionStorage`: só o mês selecionado e preferências efêmeras de UI; nunca dados financeiros.
+- Cuidado com `sessionStorage`: só o mês selecionado, preferências efêmeras de UI e o `state`/`code_verifier` do login em andamento; nunca dados financeiros nem tokens.
 
 ## Verificação
 

@@ -12,7 +12,7 @@ Registro curto das decisões que moldam o Planejamento Financeiro. Cada ADR é i
 | [0006](0006-importacao-canonica-e-deduplicacao.md) | Importação por CSV canônico com impressão digital determinística | aceito |
 | [0007](0007-reservas-posicoes-virtuais-e-rendimento-proporcional.md) | Reservas como posições virtuais com rendimento proporcional | aceito |
 | [0008](0008-reembolsaveis-fora-do-orcamento-e-baixa-integral.md) | Reembolsáveis fora do orçamento e baixa integral | aceito |
-| [0009](0009-escopo-da-versao-1-0.md) | Escopo e limites da versão 1.0 | aceito |
+| [0009](0009-escopo-da-versao-1-0.md) | Escopo e limites da versão 1.0 | substituído em parte por 0018–0020 |
 | [0010](0010-plano-mensal-herdado-ate-edicao.md) | Plano mensal herdado até edição | aceito |
 | [0011](0011-cor-por-categoria-com-paleta-e-csp.md) | Cor por categoria com paleta e CSP | aceito |
 | [0012](0012-orcamentos-vinculados-a-reservas-e-receitas-recebidas.md) | Orçamentos vinculados a reservas e receitas recebidas | aceito |
@@ -21,3 +21,6 @@ Registro curto das decisões que moldam o Planejamento Financeiro. Cada ADR é i
 | [0015](0015-compensacao-virtual-de-reservas.md) | Compensação virtual entre reservas no mês | aceito |
 | [0016](0016-limites-do-transbordo-e-sobra-com-compensacao.md) | Limites do transbordo e sobra realizada com compensação | aceito |
 | [0017](0017-compensacao-nao-revertida-com-aviso.md) | Compensação não revertida com aviso de excesso | aceito |
+| [0018](0018-nuvem-opcional-google-drive-cofre.md) | Nuvem opcional no Google Drive com cofre criptografado | aceito |
+| [0019](0019-worker-autenticacao-cloudflare.md) | Worker de autenticação OAuth na Cloudflare | aceito |
+| [0020](0020-sincronizacao-por-dispositivo-sem-cas.md) | Sincronização por dispositivo, sem CAS do Drive, com conflito explícito | aceito |

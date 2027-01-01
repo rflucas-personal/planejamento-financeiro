@@ -2,7 +2,7 @@
 
 ## Plataforma
 
-Aplicação web estática, instalável como site comum, publicada no GitHub Pages. Roda em navegador moderno, sem servidor e sem build. Persistência canônica no IndexedDB do dispositivo; backup manual criptografado.
+Aplicação web estática, instalável como site comum, publicada no GitHub Pages. Roda em navegador moderno, sem servidor de dados e sem build. Persistência canônica no IndexedDB do dispositivo; backup manual criptografado e, opcionalmente, backup automático cifrado no Google Drive do usuário com um Worker sem estado apenas para trocar tokens OAuth.
 
 ## Usuários
 
@@ -22,6 +22,7 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 - Reservas são objetivos com meta. Aportes param ao atingir a meta. Gastos podem usar a reserva; se faltar saldo, o restante é despesa do mês.
 - Investimentos têm saldo atualizado manualmente. Posições virtuais distribuem o ativo entre objetivos; rendimento é proporcional; realocação virtual não move dinheiro real.
 - Importações chegam por CSV canônico, inclusive arquivos produzidos por um agente a partir de prints/PDFs.
+- Nuvem opcional (desligada por padrão): conectar o Google Drive via OAuth com escopo `drive.file`, criar um cofre local criptografado (AES-256-GCM/PBKDF2), enviar snapshots automaticamente após alterações locais, baixar versões remotas quando o dispositivo está limpo, resolver conflitos de versão sem sobrescrita silenciosa, restaurar snapshots do histórico e desconectar/apagar os dados da nuvem. O Worker de autenticação não recebe dados financeiros.
 - Reservas e alocações do mês oferecem uma melhor estratégia de compensação: resgates pendentes e aportes pendentes são casados por realocação virtual dentro do mesmo investimento antes de qualquer movimentação real.
 
 ## Capacidades da versão 1.0
@@ -37,11 +38,11 @@ Responder, mês a mês: quanto entra, quanto já está comprometido, quanto cada
 - Reembolsáveis: devedores, recebíveis, baixa integral e resumo de valores em aberto.
 - Reservas: objetivos, metas, aportes, resgates, atualização de saldo, rendimento proporcional, realocação e uso em despesas.
 - Backup criptografado por senha (AES-GCM/PBKDF2), restauração com pré-visualização, dados de exemplo sintéticos e reinício.
-- Privacidade: zero requisições externas em execução, fontes e ativos locais, CSP restritiva.
+- Privacidade: por padrão, zero requisições externas em execução; fontes, scripts e ativos locais; CSP restritiva com rede permitida só para os endpoints opcionais da nuvem (Google Drive e Worker de autenticação) quando o usuário conecta.
 
 ## Fora do escopo da 1.0
 
-Backend, login, nuvem, sincronização multi-dispositivo, conciliação de saldo bancário, orçamento por pessoa, rateio ou baixa parcial de reembolsável, cálculo automático de CDI, apuração de IR/come-cotas, criptografia dos dados em repouso no navegador, PDF nativo no navegador, notificações, multiusuário, IA no cliente.
+Backend de dados próprio, login próprio, sincronização fora do Google Drive (outros provedores ficam para depois), merge automático/CRDT de edições concorrentes, conciliação de saldo bancário, orçamento por pessoa, rateio ou baixa parcial de reembolsável, cálculo automático de CDI, apuração de IR/come-cotas, criptografia dos dados em repouso no navegador, PDF nativo no navegador, notificações, multiusuário, IA no cliente. O Worker de autenticação sem dados financeiros faz parte da nuvem opcional.
 
 ## Princípios de produto
 
@@ -49,7 +50,7 @@ Backend, login, nuvem, sincronização multi-dispositivo, conciliação de saldo
 2. **Planejado, realizado e automático são camadas explícitas.** Nunca somar sem rótulo.
 3. **Uma fonte de verdade por conceito.** Categoria não é orçamento; orçamento não é reserva; recebível não é receita.
 4. **O sistema deriva o que dá para derivar.** Parcelas futuras, faltantes, totais e rendimento proporcional.
-5. **Privacidade por padrão.** O que é local não vaza por conveniência.
+5. **Privacidade por padrão.** O que é local só sai quando o usuário conecta a nuvem, e só em forma cifrada; nenhum dado financeiro passa pelo Worker de autenticação.
 6. **Densidade com legibilidade.** Tabela de planejamento densa no desktop, cartões claros no celular.
 7. **Simplicidade operacional.** Sem framework, sem build, sem dependências de runtime.
 
@@ -59,4 +60,5 @@ Backend, login, nuvem, sincronização multi-dispositivo, conciliação de saldo
 - Reimportar a mesma fatura não duplica nada.
 - Os exemplos canônicos do domínio (parcelas, reembolsável, reserva insuficiente, meta atingida, rendimento proporcional, realocação) são cobertos por testes.
 - Backup e restauração funcionam em navegador limpo.
-- O site publicado não faz nenhuma requisição externa e não contém dados reais.
+- A nuvem opcional: conectar o Drive, salvar automaticamente, baixar em outro dispositivo, conflitos explícitos e restauração pelo histórico, sem colocar dados em texto claro no provedor.
+- O site publicado não faz nenhuma requisição externa com a nuvem desligada, só permite os endpoints opcionais ao conectar e não contém dados reais.

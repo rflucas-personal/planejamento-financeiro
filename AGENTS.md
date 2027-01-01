@@ -9,9 +9,10 @@ Mapa curto para agentes. Leia os documentos linkados conforme a tarefa; não dup
 - **Núcleo puro:** `app/js/core/` não acessa DOM, IndexedDB, relógio ou rede. Dinheiro é sempre inteiro em centavos; nunca use float para somar dinheiro.
 - **Domínio:** leia [`docs/dominio.md`](docs/dominio.md) antes de alterar regras. Competência de cartão é o mês de vencimento da fatura; débito/PIX/dinheiro usam o mês da data.
 - **Trunk-based:** commits pequenos e diretos na `main`, sem branches de longa duração e sem PR. Antes de cada commit rode `npm run check`. Nunca deixe a `main` quebrada; se o pipeline falhar, a correção é a próxima prioridade.
-- **Pipeline:** `.github/workflows/pipeline.yml` verifica e só então publica `app/` no GitHub Pages.
+- **Pipeline:** `.github/workflows/pipeline.yml` verifica e só então publica `app/` no GitHub Pages. `.github/workflows/worker.yml` testa e publica `cloud/auth-worker/` na Cloudflare (com aviso e sem falhar se os secrets da Cloudflare ainda não estiverem configurados).
+- **Nuvem opcional:** desligada por padrão, zero requisições externas sem conectar; arquivos no Drive sempre cifrados no cliente (AES-256-GCM/PBKDF2), o Worker de autenticação nunca recebe dados financeiros e conflitos de sincronização nunca são mesclados/sobrescritos silenciosamente.
 - **Interface:** toda tela precisa funcionar em 390×844 e 1280×800, sem rolagem horizontal, com foco visível, rótulos, alvos de toque de 44 px e `prefers-reduced-motion`.
-- **Golden rules:** compras parceladas não são lançamentos manuais em cada mês; recebível não é receita; aporte não é despesa; alocação virtual não movimenta dinheiro real; compensação virtual não é resgate nem aporte e não é revertida automaticamente; orçamento é teto total da categoria (recorrentes ocupam o teto, não somam por cima).
+- **Golden rules:** compras parceladas não são lançamentos manuais em cada mês; recebível não é receita; aporte não é despesa; alocação virtual não movimenta dinheiro real; compensação virtual não é resgate nem aporte e não é revertida automaticamente; orçamento é teto total da categoria (recorrentes ocupam o teto, não somam por cima); backup na nuvem é cópia cifrada do documento inteiro e conflito de sincronização preserva as duas versões até escolha explícita.
 
 ## Por tarefa, leia
 
@@ -31,10 +32,12 @@ app/                    aplicação estática publicada no Pages (sem build)
   index.html
   css/                  tokens e estilos
   js/core/              domínio puro, sem DOM/rede/armazenamento
+  js/cloud/             OAuth, Drive REST e orquestração da nuvem
   js/ui/                telas e componentes
-  js/storage.js         IndexedDB + fallback
+  js/storage.js         IndexedDB + fallback (inclui store cloud)
   js/app.js             bootstrap, rotas, eventos
   assets/               fontes e ícones locais
+cloud/auth-worker/      Worker Cloudflare de OAuth (deploy separado; sem dados financeiros)
 tests/unit/             node --test
 tests/e2e/              Playwright
 docs/                   domínio, arquitetura, importação, ADRs em docs/decisoes/
@@ -50,7 +53,8 @@ scripts/                utilitários de desenvolvimento (inclui validar-csv-impo
 npm run check        # tudo o que o pipeline exige
 npm run check:js     # sintaxe
 npm run check:types  # JSDoc/TS sem emitir
-npm run test:unit    # regras determinísticas
+npm run test:unit    # regras determinísticas + Worker/crypto/sync
+npm run test:worker  # só o handler do Worker OAuth
 npm run test:e2e     # navegador real (Playwright)
 npm run serve        # app em http://127.0.0.1:4173
 ```
