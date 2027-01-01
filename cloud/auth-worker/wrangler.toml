@@ -1,0 +1,13 @@
+name = "planejamento-auth"
+main = "src/index.js"
+compatibility_date = "2026-12-31"
+workers_dev = true
+
+[vars]
+GOOGLE_CLIENT_ID = "543986293602-1e4ar88th1s6c9qbp074ugv7o1cb6ibk.apps.googleusercontent.com"
+ALLOWED_ORIGINS = "https://rflucas-personal.github.io,http://localhost:4173,http://127.0.0.1:4173"
+ALLOWED_REDIRECT_URIS = "https://rflucas-personal.github.io/planejamento-financeiro/,http://localhost:4173/,http://127.0.0.1:4173/"
+
+# GOOGLE_CLIENT_SECRET fica como secret do Worker:
+#   npx wrangler secret put GOOGLE_CLIENT_SECRET --config cloud/auth-worker/wrangler.toml
+# Nunca coloque o secret neste arquivo.

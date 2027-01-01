@@ -4,7 +4,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const ROOTS = ['app', 'tests', 'scripts', 'playwright.config.js'].filter((p) => {
+const ROOTS = ['app', 'cloud', 'tests', 'scripts', 'playwright.config.js'].filter((p) => {
   try { statSync(p); return true; } catch { return false; }
 });
 const IGNORED = new Set(['node_modules', 'test-results', 'playwright-report', '.git']);

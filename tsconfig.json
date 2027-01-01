@@ -12,6 +12,6 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["app/js/**/*.js", "tests/unit/**/*.js"],
+  "include": ["app/js/**/*.js", "cloud/**/*.js", "tests/unit/**/*.js"],
   "exclude": ["node_modules", "app/sw.js"]
 }

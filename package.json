@@ -9,6 +9,7 @@
     "check:js": "node scripts/check-js.mjs",
     "check:types": "tsc --noEmit -p tsconfig.json",
     "test:unit": "node --test tests/unit/*.test.js",
+    "test:worker": "node --test tests/unit/worker.test.js",
     "test:e2e": "playwright test",
     "check": "npm run check:js && npm run check:types && npm run test:unit && npm run test:e2e"
   },

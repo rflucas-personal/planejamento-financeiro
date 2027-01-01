@@ -1,0 +1,79 @@
+name: Worker de autenticação
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cloud/auth-worker/**'
+      - 'tests/unit/worker.test.js'
+      - '.github/workflows/worker.yml'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+concurrency:
+  group: worker-auth
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Publicar Worker OAuth
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Testar Worker
+        run: npm run test:worker
+
+      - name: Verificar credenciais
+        id: creds
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GOOGLE_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Secrets da Cloudflare ausentes; deploy do Worker ignorado. Configure CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$GOOGLE_SECRET" ]; then
+            echo "google_secret=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "google_secret=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publicar Worker com segredo do Google
+        if: steps.creds.outputs.ready == 'true' && steps.creds.outputs.google_secret == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloud/auth-worker
+          wranglerVersion: '4.177.0'
+          secrets: GOOGLE_CLIENT_SECRET
+        env:
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+
+      - name: Publicar Worker sem segredo do Google
+        if: steps.creds.outputs.ready == 'true' && steps.creds.outputs.google_secret != 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloud/auth-worker
+          wranglerVersion: '4.177.0'
