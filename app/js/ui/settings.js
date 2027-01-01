@@ -140,14 +140,91 @@ function rulesCard(state) {
   });
 }
 
-export function renderSettings(state, ui) {
+function cloudStatusText(cloud) {
+  if (cloud.message) return cloud.message;
+  switch (cloud.phase) {
+    case 'inspecting': return 'Verificando o Google Drive…';
+    case 'needsVault': return 'Conectado. Crie a senha do cofre para começar.';
+    case 'locked': return 'Cofre bloqueado. Digite a senha para abrir.';
+    case 'syncing': return 'Sincronizando com o Google Drive…';
+    case 'synced': return cloud.lastSyncAt
+      ? `Sincronizado com o Google Drive em ${formatDateTime(cloud.lastSyncAt)}.`
+      : 'Sincronizado com o Google Drive.';
+    case 'idle': return 'Conectado ao Google Drive.';
+    case 'needsReconnect': return 'Reconecte ao Google Drive para retomar a sincronização.';
+    case 'offline': return 'Sem conexão com o Google Drive; as alterações continuam locais e serão enviadas depois.';
+    case 'conflict': return 'Há versões diferentes neste dispositivo e no Google Drive.';
+    case 'pending': return cloud.message || 'Há uma versão mais nova no Google Drive.';
+    case 'error': return cloud.message || 'Não foi possível sincronizar.';
+    default: return 'Conectado ao Google Drive.';
+  }
+}
+
+function cloudCard(cloud) {
+  if (!cloud || !cloud.enabled) {
+    return `<div class="card form-card cloud-card" data-testid="cloud-card">
+      <h3>Nuvem (Google Drive)</h3>
+      <p class="help">Opcional. Os dados continuam neste navegador; ao conectar, o app envia cópias <strong>criptografadas</strong> (AES-256-GCM) para uma pasta criada por ele no seu Google Drive. O Google não vê o conteúdo dos arquivos.</p>
+      <p class="help">O login passa por um Worker de autenticação próprio que troca apenas tokens OAuth — nenhum dado financeiro passa por ele. Você pode desconectar quando quiser.</p>
+      <div class="form-actions">
+        <button type="button" class="btn btn-primary" data-action="cloud-connect">${icon('cloud', 18)} Conectar Google Drive</button>
+      </div>
+    </div>`;
+  }
+  const conflict = cloud.conflict
+    ? `<div class="cloud-conflict" data-testid="cloud-conflict" role="alert">
+        <strong>Versões diferentes encontradas.</strong>
+        <p class="help">${cloud.conflict.localDirty
+          ? 'Este dispositivo tem alterações que ainda não foram enviadas e o Google Drive também mudou.'
+          : 'O Google Drive tem uma versão que não descende da última sincronizada aqui.'} Nada foi sobrescrito. Escolha qual versão manter; a outra fica preservada no snapshot local e no histórico da nuvem.</p>
+        <div class="form-actions">
+          <button type="button" class="btn btn-primary" data-action="cloud-conflict-remote">Usar versão do Google Drive</button>
+          <button type="button" class="btn" data-action="cloud-conflict-local">Manter minha versão</button>
+        </div>
+      </div>`
+    : '';
+  const actions = [];
+  if (cloud.needsVaultMode === 'create') {
+    actions.push(`<button type="button" class="btn btn-primary" data-action="cloud-open-vault">Criar cofre na nuvem</button>`);
+  } else if (cloud.hasVault && !cloud.hasKey) {
+    actions.push(`<button type="button" class="btn btn-primary" data-action="cloud-open-vault">Abrir cofre na nuvem</button>`);
+  }
+  if (cloud.needsReconnect) {
+    actions.push(`<button type="button" class="btn btn-primary" data-action="cloud-connect">Reconectar Google Drive</button>`);
+  }
+  if (cloud.canSync && !cloud.conflict) {
+    actions.push(`<button type="button" class="btn btn-primary" data-action="cloud-sync-now"${cloud.busy ? ' disabled' : ''}>${icon('refresh', 16)} Sincronizar agora</button>`);
+  }
+  if (cloud.hasKey) {
+    actions.push(`<button type="button" class="btn" data-action="cloud-history">Histórico na nuvem</button>`);
+  }
+  actions.push(`<button type="button" class="btn" data-action="cloud-disconnect">Desconectar deste dispositivo</button>`);
+  actions.push(`<button type="button" class="btn btn-danger-outline" data-action="cloud-delete-remote">Apagar dados da nuvem</button>`);
+  const dirty = cloud.dirty && !cloud.busy && !cloud.conflict
+    ? `<p class="field-hint" data-testid="cloud-dirty">Alterações locais pendentes de envio.</p>`
+    : '';
+  return `<div class="card form-card cloud-card" data-testid="cloud-card">
+    <div class="cloud-summary">
+      <div>
+        <h3>${icon('cloud', 18)} Google Drive</h3>
+        <p class="cloud-status" data-testid="cloud-status" data-phase="${esc(cloud.phase)}">${esc(cloudStatusText(cloud))}</p>
+        ${dirty}
+        <p class="help">As cópias são cifradas neste dispositivo antes de sair; a senha do cofre nunca é enviada. O Google vê apenas arquivos cifrados e metadados genéricos (nome, tamanho e data).</p>
+      </div>
+    </div>
+    ${conflict}
+    <div class="form-actions cloud-actions">${actions.join('')}</div>
+  </div>`;
+}
+
+export function renderSettings(state, ui, cloud = null) {
   const summary = summarizeState(state);
   const lastBackup = state.settings.lastBackupAt;
 
   const head = pageHead({
     eyebrow: 'Ajustes',
     title: 'Ajustes e dados',
-    subtitle: 'Privacidade por padrão: os dados ficam neste navegador. O backup é manual, criptografado por senha e nunca é enviado para a nuvem.',
+    subtitle: 'Privacidade por padrão: os dados ficam neste navegador. O backup manual é criptografado; a nuvem no Google Drive é opcional e também cifrada.',
   });
 
   const backupCard = `<div class="card form-card backup-card">
@@ -186,12 +263,17 @@ export function renderSettings(state, ui) {
     </div>
   </div>`;
 
-  const privacyNote = `<p class="privacy-note">${icon('shield', 18)} <span>O app não faz requisições externas: scripts, fontes e dados ficam no seu dispositivo. A senha do backup não é armazenada. Este navegador é a fronteira de segurança dos dados em repouso.</span></p>`;
+  const privacyNote = `<p class="privacy-note">${icon('shield', 18)} <span>Por padrão, o app não faz requisições externas: scripts, fontes e dados ficam no seu dispositivo. Ao conectar o Google Drive, ele fala apenas com a API do Google e com o Worker de autenticação, enviando somente arquivos cifrados. A senha do backup não é armazenada; este navegador é a fronteira de segurança dos dados em repouso.</span></p>`;
 
   return `${head}
     <section class="section" aria-labelledby="backup-title">
       ${sectionHead({ id: 'backup-title', title: 'Backup e restauração', subtitle: 'Exporte para um arquivo criptografado ou restaure a partir de um backup seu.' })}
       ${backupCard}
+    </section>
+
+    <section class="section" aria-labelledby="cloud-title">
+      ${sectionHead({ id: 'cloud-title', title: 'Nuvem (Google Drive)', subtitle: 'Backup automático opcional, cifrado no seu dispositivo antes de sair.' })}
+      ${cloudCard(cloud)}
     </section>
 
     <section class="section" aria-labelledby="data-title">

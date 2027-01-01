@@ -4,8 +4,10 @@ import {
   createEmptyState, summarizeState, validateStateDoc, clone,
 } from './core/model.js';
 import {
-  loadState, saveState, saveSnapshot,
+  loadState, saveState, saveSnapshot, loadCloudRecord, saveCloudRecord, deleteCloudRecord,
 } from './storage.js';
+import { CloudSyncManager } from './cloud/manager.js';
+import { hasOAuthCallback } from './cloud/oauth.js';
 import { createDemoState } from './core/demo.js';
 import {
   addMonths, isValidMonth, localMonthFromInstant, localDateFromInstant, monthWithCapital,
@@ -31,8 +33,9 @@ import {
   openUpdateBalanceDialog, openWithdrawDialog, openExportBackupDialog,
   openCategoryDialog, openCardDialog, openDebtorDialog, openRuleDialog,
   openReceivedIncomeDialog, openConfirmMonthDialog, openMonthStrategyDialog,
+  openCloudVaultDialog,
 } from './ui/forms.js';
-import { esc, formatBRL, paintCategoryColors } from './ui/components.js';
+import { esc, formatBRL, formatDateTime, paintCategoryColors } from './ui/components.js';
 
 const ROUTES = ['mes', 'lancamentos', 'importar', 'compromissos', 'reservas', 'ajustes'];
 const ROUTE_TITLES = {
@@ -145,6 +148,7 @@ const app = {
     restoreError: '',
   },
   ctx,
+  cloud: null,
   commit,
   toast,
   download,
@@ -191,6 +195,7 @@ function commit(next, message = '') {
   uiAfterStateChange();
   render();
   persist();
+  app.cloud?.markDirty();
   if (message) toast(message, 'success');
 }
 
@@ -231,7 +236,7 @@ function render() {
   else if (route === 'importar') html = renderImport(app.state, app.ui, ctx);
   else if (route === 'compromissos') html = renderCommitments(app.state, app.ui);
   else if (route === 'reservas') html = renderWealth(app.state, app.ui);
-  else if (route === 'ajustes') html = renderSettings(app.state, app.ui);
+  else if (route === 'ajustes') html = renderSettings(app.state, app.ui, app.cloud ? app.cloud.getViewState() : null);
   else html = renderMonth(app.state, app.ui);
 
   els.view.innerHTML = html;
@@ -367,6 +372,7 @@ els.dialog.addEventListener('close', () => {
   els.dialogForm.reset();
   clearDialogError();
   dialogSubmitting = false;
+  app.cloud?.maybeAutoSync();
 });
 
 els.dialogCancel.addEventListener('click', () => closeDialog());
@@ -900,6 +906,93 @@ async function handleAction(action, el) {
         },
       });
       break;
+    case 'cloud-connect':
+      await app.cloud.beginLogin();
+      break;
+    case 'cloud-open-vault': {
+      const view = app.cloud.getViewState();
+      openCloudVaultDialog(app, view.needsVaultMode === 'create' ? 'create' : 'unlock');
+      break;
+    }
+    case 'cloud-sync-now': {
+      const result = await app.cloud.syncNow({ auto: false });
+      if (result?.outcome === 'push') toast('Dados enviados ao Google Drive.', 'success');
+      else if (result?.outcome === 'pull') toast('Dados baixados do Google Drive.', 'success');
+      else if (result?.outcome === 'noop') toast('Tudo já estava sincronizado.', 'success');
+      else if (result?.outcome === 'conflict') toast('Há um conflito para resolver antes de continuar.', 'error');
+      else if (result?.deferred) toast(app.cloud.getViewState().message, 'info');
+      else if (result?.error) toast(app.cloud.getViewState().message || 'Não foi possível sincronizar.', 'error');
+      break;
+    }
+    case 'cloud-conflict-remote':
+      confirmAction(app, {
+        title: 'Usar a versão do Google Drive?',
+        message: 'Os dados deste navegador serão substituídos pela versão guardada no Google Drive. Antes, um snapshot local e uma cópia no histórico da nuvem preservam a versão atual. Deseja continuar?',
+        confirmLabel: 'Usar versão do Drive',
+        onConfirm: async () => {
+          await app.cloud.resolveConflict('remote');
+          toast('Versão do Google Drive aplicada.', 'success');
+        },
+      });
+      break;
+    case 'cloud-conflict-local':
+      confirmAction(app, {
+        title: 'Manter a versão deste dispositivo?',
+        message: 'A sua versão será enviada ao Google Drive como uma nova revisão, preservando a versão remota no histórico. Os outros dispositivos vão baixá-la na próxima sincronização. Deseja continuar?',
+        confirmLabel: 'Manter minha versão',
+        onConfirm: async () => {
+          await app.cloud.resolveConflict('local');
+          toast('Sua versão foi enviada ao Google Drive.', 'success');
+        },
+      });
+      break;
+    case 'cloud-history': {
+      const items = await app.cloud.listHistory();
+      app.openDialog({
+        title: 'Histórico na nuvem',
+        description: 'Snapshots cifrados guardados no Google Drive. Restaurar substitui os dados atuais, mas guarda um snapshot local antes; a versão restaurada é enviada como nova revisão.',
+        submitLabel: null,
+        cancelLabel: 'Fechar',
+        body: items.length
+          ? `<ul class="manage-list" data-testid="cloud-history-list">${items.map((item) => `<li class="manage-row">
+              <div><strong>${esc(formatDateTime(item.createdTime) || item.name)}</strong><span class="muted">${esc(item.name)}</span></div>
+              <button type="button" class="btn btn-sm" data-dialog-action="cloud-history-restore" data-id="${esc(item.id)}">Restaurar</button>
+            </li>`).join('')}</ul>`
+          : '<p class="muted">Nenhum snapshot no histórico ainda. O próximo envio criará um.</p>',
+        onAction: async (action, target) => {
+          if (action !== 'cloud-history-restore') return undefined;
+          await app.cloud.restoreHistory(target.dataset.id || '');
+          app.toast('Snapshot do histórico restaurado.', 'success');
+          return 'close';
+        },
+      });
+      break;
+    }
+    case 'cloud-disconnect':
+      confirmAction(app, {
+        title: 'Desconectar deste dispositivo?',
+        message: 'O acesso ao Google Drive e a chave do cofre serão removidos deste navegador. Os dados locais continuam intactos e os arquivos no Drive não são apagados.',
+        confirmLabel: 'Desconectar',
+        onConfirm: async () => {
+          await app.cloud.disconnect();
+          toast('Google Drive desconectado deste dispositivo.', 'success');
+          render();
+        },
+      });
+      break;
+    case 'cloud-delete-remote':
+      confirmAction(app, {
+        title: 'Apagar os dados da nuvem?',
+        message: 'A pasta criada pelo app no seu Google Drive (cofre, snapshots e histórico) será apagada e a conexão removida deste dispositivo. Os dados locais continuam aqui. Esta ação não pode ser desfeita.',
+        confirmLabel: 'Apagar dados da nuvem',
+        danger: true,
+        onConfirm: async () => {
+          await app.cloud.deleteRemoteData();
+          toast('Dados da nuvem apagados e conexão removida.', 'success');
+          render();
+        },
+      });
+      break;
     case 'reset-data':
       confirmAction(app, {
         title: 'Reiniciar dados',
@@ -1153,17 +1246,66 @@ async function boot() {
     }
   }
 
-  const initialRoute = routeFromHash();
-  if (!location.hash) history.replaceState(null, '', `#/${initialRoute}`);
+  const hasCallback = hasOAuthCallback();
+  const initialRoute = hasCallback ? 'ajustes' : routeFromHash();
   app.ui.route = initialRoute;
+
+  const cloud = new CloudSyncManager({
+    storage: { loadCloudRecord, saveCloudRecord, deleteCloudRecord },
+    getState: () => app.state,
+    applyRemoteState: (state, message = '') => {
+      app.state = state;
+      uiAfterStateChange();
+      render();
+      persist();
+      if (message) toast(message, 'success');
+    },
+    saveLocalSnapshot: (state, reason) => saveSnapshot(state, reason),
+    onChange: () => {
+      if (app.ui.route === 'ajustes') render();
+    },
+    toast: (message, tone) => toast(message, tone || 'info'),
+    isEditing: () => els.dialog.open || Boolean(app.ui.inlineEditEntryId) || Boolean(app.ui.restore),
+    newId,
+    now: () => ctx.now(),
+  });
+  app.cloud = cloud;
+
+  if (hasCallback) {
+    try {
+      await cloud.handleOAuthCallback();
+      toast('Google Drive conectado.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Não foi possível conectar ao Google Drive.', 'error', 7000);
+      try { await cloud.init(); } catch { /* ignora */ }
+    }
+    history.replaceState(null, '', `${location.pathname}#/ajustes`);
+    app.ui.route = 'ajustes';
+  } else if (!location.hash) {
+    history.replaceState(null, '', `#/${initialRoute}`);
+  }
+
   render();
   setSaveStatus(loaded.mode === 'indexeddb' ? 'Salvo localmente' : loaded.mode === 'localstorage' ? 'Salvo no navegador' : 'Pronto');
+
+  if (!hasCallback) {
+    cloud.init().catch(() => {
+      toast('Não foi possível verificar a conexão com a nuvem.', 'error');
+    });
+  }
+
+  window.addEventListener('focus', () => cloud.maybeAutoSync());
+  window.addEventListener('online', () => cloud.maybeAutoSync());
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) cloud.maybeAutoSync();
+  });
 
   // Expõe um gancho mínimo para depuração e testes, sem dados de rede.
   try {
     /** @type {any} */ (window).__planejamento = {
       version: '1.0.0',
       getState: () => clone(app.state),
+      getCloudStatus: () => cloud.getViewState(),
     };
   } catch {
     // ignora

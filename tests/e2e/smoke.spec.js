@@ -50,7 +50,8 @@ test('abre sem dados, navega pelas seis rotas e não faz requisições externas'
   // CSP restritiva presente e sem permissões externas.
   const csp = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
   expect(csp).toContain("default-src 'self'");
-  expect(csp).toContain("connect-src 'none'");
+  expect(csp).toContain("connect-src 'self' https://www.googleapis.com https://planejamento-auth.rflucas-personal.workers.dev");
+  expect(csp).not.toContain('*');
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', 'manifest.webmanifest');
 });
 

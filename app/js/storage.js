@@ -2,11 +2,13 @@
 // localStorage quando IndexedDB não está disponível. Nenhuma chamada de rede.
 
 const DB_NAME = 'planejamento-financeiro';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_STATE = 'state';
 const STORE_SNAPSHOTS = 'snapshots';
+const STORE_CLOUD = 'cloud';
 const LOCAL_STATE_KEY = 'planejamento-financeiro:state';
 const LOCAL_SNAPSHOTS_KEY = 'planejamento-financeiro:snapshots';
+const LOCAL_CLOUD_KEY = 'planejamento-financeiro:cloud';
 const MAX_SNAPSHOTS = 10;
 
 let dbPromise = null;
@@ -27,6 +29,9 @@ function openDb() {
       if (!db.objectStoreNames.contains(STORE_STATE)) db.createObjectStore(STORE_STATE, { keyPath: 'key' });
       if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
         db.createObjectStore(STORE_SNAPSHOTS, { keyPath: 'id', autoIncrement: true });
+      }
+      if (!db.objectStoreNames.contains(STORE_CLOUD)) {
+        db.createObjectStore(STORE_CLOUD, { keyPath: 'key' });
       }
     };
     request.onsuccess = () => {
@@ -168,6 +173,59 @@ export async function deleteState() {
   }
   try {
     localStorage.removeItem(LOCAL_STATE_KEY);
+  } catch {
+    // ignora
+  }
+}
+
+/** Carrega os metadados locais da nuvem (nunca entram no documento nem no backup). */
+export async function loadCloudRecord() {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(STORE_CLOUD, 'readonly');
+    const record = await requestResult(tx.objectStore(STORE_CLOUD).get('current'));
+    if (record && record.value) return record.value;
+  } catch {
+    // tenta fallback
+  }
+  try {
+    const raw = localStorage.getItem(LOCAL_CLOUD_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Salva metadados locais da nuvem; CryptoKey (não exportável) só sobrevive no IndexedDB. */
+export async function saveCloudRecord(value) {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(STORE_CLOUD, 'readwrite');
+    tx.objectStore(STORE_CLOUD).put({ key: 'current', value, savedAt: new Date().toISOString() });
+    await transactionDone(tx);
+    return 'indexeddb';
+  } catch {
+    try {
+      localStorage.setItem(LOCAL_CLOUD_KEY, JSON.stringify(value));
+      return 'localstorage';
+    } catch {
+      throw new Error('Não foi possível salvar os dados da nuvem neste navegador.');
+    }
+  }
+}
+
+export async function deleteCloudRecord() {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(STORE_CLOUD, 'readwrite');
+    tx.objectStore(STORE_CLOUD).delete('current');
+    await transactionDone(tx);
+  } catch {
+    // ignora
+  }
+  try {
+    localStorage.removeItem(LOCAL_CLOUD_KEY);
   } catch {
     // ignora
   }

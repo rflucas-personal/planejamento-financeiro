@@ -1286,3 +1286,34 @@ export function openRuleDialog(app) {
     },
   });
 }
+
+export function openCloudVaultDialog(app, mode = 'unlock') {
+  const creating = mode === 'create';
+  app.openDialog({
+    title: creating ? 'Criar cofre na nuvem' : 'Abrir cofre na nuvem',
+    description: creating
+      ? 'A senha protege as cópias enviadas ao Google Drive. Ela não é armazenada e não pode ser recuperada; guarde-a no seu gerenciador de senhas.'
+      : 'Digite a senha do cofre para sincronizar neste dispositivo. Se errar, nada é alterado.',
+    submitLabel: creating ? 'Criar cofre' : 'Abrir cofre',
+    body: `<div class="form-grid">
+        ${fieldText('cloud-password', 'Senha do cofre', {
+          type: 'password', required: true, autofocus: true,
+          hint: creating ? 'Mínimo de 8 caracteres. Pode ser a mesma do backup manual.' : 'A senha definida quando o cofre foi criado.',
+        })}
+        ${creating ? fieldText('cloud-password-confirm', 'Confirme a senha', { type: 'password', required: true }) : ''}
+      </div>
+      <p class="field-hint">A chave fica guardada de forma não exportável neste navegador para permitir o backup automático; “Desconectar” remove o acesso deste dispositivo.</p>`,
+    onSubmit: async (values) => {
+      const password = String(values.get('cloud-password') || '');
+      if (creating) {
+        const confirmation = String(values.get('cloud-password-confirm') || '');
+        if (password !== confirmation) throw new Error('As senhas não conferem.');
+        await app.cloud.createVault(password);
+        app.toast('Cofre criado. Sincronização com o Google Drive iniciada.', 'success');
+      } else {
+        await app.cloud.unlockVault(password);
+        app.toast('Cofre aberto. Sincronização com o Google Drive iniciada.', 'success');
+      }
+    },
+  });
+}

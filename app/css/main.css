@@ -1841,3 +1841,21 @@ input::placeholder, textarea::placeholder { color: #7b857f; }
     scroll-behavior: auto !important;
   }
 }
+
+/* Nuvem (Google Drive) em Ajustes */
+.cloud-card .cloud-summary h3 { display: flex; align-items: center; gap: 8px; margin-top: 0; }
+.cloud-status { margin: 6px 0 8px; font-weight: 600; color: var(--ink); }
+.cloud-status[data-phase="error"],
+.cloud-status[data-phase="needsReconnect"],
+.cloud-status[data-phase="conflict"] { color: var(--red); }
+.cloud-status[data-phase="offline"],
+.cloud-status[data-phase="pending"] { color: var(--amber); }
+.cloud-conflict {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--amber);
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+}
+.cloud-conflict p { margin: 6px 0 10px; }
+.cloud-actions { flex-wrap: wrap; margin-top: 12px; }
