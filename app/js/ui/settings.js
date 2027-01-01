@@ -263,7 +263,7 @@ export function renderSettings(state, ui, cloud = null) {
     </div>
   </div>`;
 
-  const privacyNote = `<p class="privacy-note">${icon('shield', 18)} <span>Por padrão, o app não faz requisições externas: scripts, fontes e dados ficam no seu dispositivo. Ao conectar o Google Drive, ele fala apenas com a API do Google e com o Worker de autenticação, enviando somente arquivos cifrados. A senha do backup não é armazenada; este navegador é a fronteira de segurança dos dados em repouso.</span></p>`;
+  const privacyNote = `<p class="privacy-note">${icon('shield', 18)} <span>Por padrão, o app não faz requisições externas: scripts, fontes e dados ficam no seu dispositivo. Ao conectar o Google Drive, ele fala apenas com a API do Google e com o Worker de autenticação, enviando somente arquivos cifrados. A senha do backup não é armazenada; este navegador é a fronteira de segurança dos dados em repouso. <a href="privacidade.html">Política de privacidade</a>.</span></p>`;
 
   return `${head}
     <section class="section" aria-labelledby="backup-title">

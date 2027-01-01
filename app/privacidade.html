@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#1f5c4a">
+  <title>Política de privacidade — Planejamento Financeiro</title>
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+  <main class="legal-page">
+    <p class="eyebrow">Planejamento Financeiro</p>
+    <h1>Política de privacidade</h1>
+    <p>Esta política descreve como o Planejamento Financeiro trata dados pessoais e dados do Google. O aplicativo é uma página estática publicada no GitHub Pages e não possui backend de dados próprio.</p>
+
+    <h2>Dados financeiros</h2>
+    <p>Os dados que você digita — receitas, gastos, compras, orçamentos, reservas, investimentos e demais registros — são armazenados localmente no IndexedDB do seu navegador. Eles não são enviados ao desenvolvedor nem a terceiros. O backup manual gera um arquivo <code>.pfbk</code> criptografado no seu dispositivo.</p>
+
+    <h2>Google Drive (opcional)</h2>
+    <p>A conexão com o Google Drive é opcional e fica desligada até você autorizar. Ao conectar, o aplicativo pede somente o escopo <code>https://www.googleapis.com/auth/drive.file</code>, que permite criar e acessar apenas os arquivos e a pasta criados pelo próprio aplicativo. O aplicativo não lê o restante do seu Google Drive.</p>
+    <p>Os arquivos enviados ao Drive são criptografados no seu navegador com AES-256-GCM e uma chave derivada por PBKDF2-HMAC-SHA-256 (310.000 iterações) a partir de uma senha de cofre que você define. A senha e a chave não são enviadas ao Google nem ao Worker de autenticação. O Google recebe apenas arquivos cifrados e metadados genéricos, como nome, tamanho e data.</p>
+    <p>O aplicativo usa os dados do Google somente para criar, ler, atualizar e apagar os arquivos necessários ao backup e à sincronização do Planejamento Financeiro. Não usa dados do Google para publicidade, não os vende, não os compartilha com terceiros e não os utiliza para treinar modelos. O uso está limitado ao indicado nesta política e à Google API Services User Data Policy, incluindo os requisitos de Limited Use.</p>
+
+    <h2>Autenticação</h2>
+    <p>O login usa OAuth 2.0 com o Google por meio de um Worker de autenticação na Cloudflare. O Worker recebe apenas o código de autorização e os tokens OAuth necessários para trocar e renovar o acesso; ele não recebe nem armazena o documento financeiro. O refresh token fica no IndexedDB do seu navegador e pode ser removido com “Desconectar deste dispositivo”. O aplicativo não registra tokens em logs.</p>
+
+    <h2>Cookies, rastreamento e compartilhamento</h2>
+    <p>O aplicativo não usa cookies de publicidade, análises, telemetria ou rastreamento entre sites. O site não carrega fontes, scripts, imagens ou estilos de terceiros. A rede só é usada quando você conecta o Google Drive, para falar com o Google e com o Worker de autenticação.</p>
+
+    <h2>Retenção e exclusão</h2>
+    <p>Você pode apagar os dados locais em Ajustes → Reiniciar dados, apagar os arquivos do Google Drive em Ajustes → Nuvem → Apagar dados da nuvem (ou diretamente na pasta <strong>Planejamento Financeiro</strong> do seu Drive), revogar o acesso do aplicativo na sua Conta Google e desconectar o dispositivo. O desenvolvedor não mantém cópia dos seus dados.</p>
+
+    <h2>Contato</h2>
+    <p>Esta é uma aplicação pessoal de código aberto. Dúvidas sobre privacidade podem ser registradas em <a href="https://github.com/rflucas-personal/planejamento-financeiro/issues" rel="noopener noreferrer">github.com/rflucas-personal/planejamento-financeiro/issues</a>.</p>
+    <p><a class="btn" href="sobre.html">Sobre o aplicativo</a> <a class="btn btn-primary" href="./">Abrir o aplicativo</a></p>
+    <p class="field-hint">Última atualização: 31 de dezembro de 2026.</p>
+  </main>
+</body>
+</html>
